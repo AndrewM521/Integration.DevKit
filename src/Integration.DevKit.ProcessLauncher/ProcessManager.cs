@@ -46,7 +46,7 @@ public class ProcessManager : IAsyncDisposable
     {
         RuntimeSettings = settings?.Value.Clone() ?? new ProcessLauncherSettings();
 
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(ProcessManager), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<ProcessManager>(() => RuntimeSettings.EnableLogging);
 
         // Without this, child processes keep running after the app stops, and a restart starts a second copy
         appLifetime?.ApplicationStopping.Register(() => CancelAllProcesses());
@@ -251,37 +251,44 @@ public class ProcessManager : IAsyncDisposable
 
         try
         {
-            managedProcess.Process = new Process { StartInfo = managedProcess._startInfo, EnableRaisingEvents = true };
+            // Kept local until Start() succeeds: Cancel() reads Process.HasExited, which throws on a process that
+            // was never started, so managedProcess.Process is only set once there is a real running process.
+            Process process = new Process { StartInfo = managedProcess._startInfo, EnableRaisingEvents = true };
 
-            if (!managedProcess._startInfo.UseShellExecute)
-            {
-                managedProcess.Process.OutputDataReceived += (_, e) => {
-                    if (e.Data != null)
-                    {
-                        managedProcess.AppendOutput(e.Data);
-                    }
-                };
-                managedProcess.Process.ErrorDataReceived += (_, e) => {
-                    if (e.Data != null)
-                    {
-                        managedProcess.AppendError(e.Data);
-                    }
-                };
-            }
-
-            managedProcess.Process.Exited += (_, _) => {
-                _logger?.LogInformation($"Process '{managedProcess.ProcessKey}' exited with code {managedProcess.Process?.ExitCode}");
+            process.Exited += (_, _) => {
+                _logger?.LogInformation($"Process '{managedProcess.ProcessKey}' exited with code {process.ExitCode}");
 
                 // Only remove this exact process, never a newer one started under the same key
                 _processes.TryRemove(new KeyValuePair<string, ManagedProcess>(managedProcess.ProcessKey, managedProcess));
             };
 
-            managedProcess.Process.Start();
+            managedProcess.RemoveFromManager = () => {
+                _processes.TryRemove(new KeyValuePair<string, ManagedProcess>(managedProcess.ProcessKey, managedProcess));
+            };
 
-            if (!managedProcess._startInfo.UseShellExecute)
+            process.Start();
+
+            managedProcess.Process = process;
+
+            // Cancel() sets _cts and THEN reads Process. Here Process is set and THEN _cts is read. The barrier stops
+            // those two from being reordered, so one of the two sides always sees the other: either Cancel() sees the
+            // started process and kills it, or this sees the cancel. Before, a cancel (or app shutdown) landing between
+            // registration and Start() left the child running with no timeout and nothing tracking it.
+            Thread.MemoryBarrier();
+
+            if (managedProcess._cts.IsCancellationRequested == true)
             {
-                managedProcess.Process.BeginOutputReadLine();
-                managedProcess.Process.BeginErrorReadLine();
+                process.Kill(true);
+
+                throw new OperationCanceledException($"Process '{managedProcess.ProcessKey}' was cancelled while it was starting, so it was killed.");
+            }
+
+            List<Task> outputReaders = new List<Task>();
+
+            if (managedProcess._startInfo.RedirectStandardOutput == true)
+            {
+                outputReaders.Add(ManagedProcess.ReadLinesAsync(process.StandardOutput, managedProcess.AppendOutput, managedProcess._maxOutputChars, _logger));
+                outputReaders.Add(ManagedProcess.ReadLinesAsync(process.StandardError, managedProcess.AppendError, managedProcess._maxOutputChars, _logger));
             }
 
             managedProcess.StartTime = DateTime.UtcNow;
@@ -296,12 +303,16 @@ public class ProcessManager : IAsyncDisposable
                         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(managedProcess._cts.Token, timeoutCts.Token);
 
 
-                        await WaitForExitAsync(managedProcess.Process, linkedCts.Token);
+                        await WaitForExitAsync(process, linkedCts.Token);
                     }
                     else
                     {
-                        await WaitForExitAsync(managedProcess.Process, managedProcess._cts.Token);
+                        await WaitForExitAsync(process, managedProcess._cts.Token);
                     }
+
+                    // Exited normally, let the readers finish the last of the output so GetOutput() is complete
+                    // once MonitorTask is done (the platform's WaitForExitAsync did this for BeginOutputReadLine)
+                    await Task.WhenAll(outputReaders);
                 }
                 catch (OperationCanceledException)
                 {

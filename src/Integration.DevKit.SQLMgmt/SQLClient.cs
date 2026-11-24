@@ -45,6 +45,12 @@ public class SQLClient : IDisposable
     private string? _cachedConnectionString;
     private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
 
+    // Bumped every time the credentials or the store change through this client. A query that read the store under an
+    // older version doesn't cache what it read, and a single connection opened under an older version is replaced.
+    private int _credentialVersion;
+    private int _mainConnectionVersion;
+    private readonly object _cacheLock = new object();
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SQLClient"/> class.
     /// </summary>
@@ -68,7 +74,8 @@ public class SQLClient : IDisposable
     public void SetSecretStore(ISecretStore secretStore)
     {
         _secretStore = secretStore;
-        _cachedConnectionString = null;
+
+        InvalidateCredentials();
     }
 
     #region Asyncronous Methods
@@ -217,6 +224,14 @@ public class SQLClient : IDisposable
         }
         catch (Exception ex)
         {
+            // A failed or canceled call can leave an open transaction or session state on the shared connection.
+            // Drop it (we hold the lock) so the next caller never inherits it.
+            if (RuntimeSettings.UseSingleConnection == true && conn != null && conn == _mainSqlConnection)
+            {
+                _mainSqlConnection = null;
+                await conn.DisposeAsync().ConfigureAwait(false);
+            }
+
             return result.SetMethodFailure(ex);
         }
         finally
@@ -312,12 +327,14 @@ public class SQLClient : IDisposable
             }
 
             var setServerKey = _secretStore.SetKey(_secretStoreFileName, ConnectionStringKey, connectionString);
+
+            // Even on failure: the store may have half-changed, and re-reading it is always safe
+            InvalidateCredentials();
+
             if (!setServerKey.MethodSuccess)
             {
                 ExceptionDispatchInfo.Throw(setServerKey.Exception);
             }
-
-            _cachedConnectionString = null;
 
             return result.SetMethodSuccess();
         }
@@ -343,9 +360,12 @@ public class SQLClient : IDisposable
                 throw new ArgumentNullException(NoSecretStore);
             }
 
-            _cachedConnectionString = null;
+            var deleteKey = _secretStore.DeleteKey(_secretStoreFileName, key);
 
-            return _secretStore.DeleteKey(_secretStoreFileName, key);
+            // AFTER the delete: clearing first let a query running in between re-cache the value being deleted
+            InvalidateCredentials();
+
+            return deleteKey;
         }
         catch (Exception ex)
         {
@@ -368,9 +388,12 @@ public class SQLClient : IDisposable
                 throw new ArgumentNullException(NoSecretStore);
             }
 
-            _cachedConnectionString = null;
+            var deleteSecret = _secretStore.DeleteSecret(_secretStoreFileName);
 
-            return _secretStore.DeleteSecret(_secretStoreFileName);
+            // AFTER the delete: clearing first let a query running in between re-cache the value being deleted
+            InvalidateCredentials();
+
+            return deleteSecret;
         }
         catch (Exception ex)
         {
@@ -410,10 +433,24 @@ public class SQLClient : IDisposable
             return result.SetMethodFailure(ex);
         }
     }
+
+    /// <summary>
+    /// Clears the cached connection string and bumps <see cref="_credentialVersion"/>, so the next query reads the
+    /// store again and a shared connection opened with the old credentials is replaced.
+    /// Called AFTER the store changes, so no query can read the old value and cache it once this returns.
+    /// </summary>
+    private void InvalidateCredentials()
+    {
+        lock (_cacheLock)
+        {
+            _credentialVersion++;
+            _cachedConnectionString = null;
+        }
+    }
     #endregion
 
     /// <summary>
-    /// Retrieves a SQL connection instance. 
+    /// Retrieves a SQL connection instance.
     /// Depending on <see cref="SQLClientSettings.UseSingleConnection"/>, this either returns a 
     /// cached instance or a new connection object.
     /// </summary>
@@ -426,9 +463,23 @@ public class SQLClient : IDisposable
         {
             if (RuntimeSettings.UseSingleConnection)
             {
-                if (_mainSqlConnection != null && (_mainSqlConnection.State == ConnectionState.Broken || _mainSqlConnection.State == ConnectionState.Closed))
+                int currentVersion = Volatile.Read(ref _credentialVersion);
+
+                // An open connection stays logged in with whatever credentials it opened with. Without the version check,
+                // queries kept running as the old login even after the credentials were rotated or deleted.
+                bool isStale = false;
+
+                if (_mainSqlConnection != null)
                 {
-                    _mainSqlConnection.Dispose();
+                    if (_mainSqlConnection.State == ConnectionState.Broken || _mainSqlConnection.State == ConnectionState.Closed || _mainConnectionVersion != currentVersion)
+                    {
+                        isStale = true;
+                    }
+                }
+
+                if (isStale == true)
+                {
+                    _mainSqlConnection!.Dispose();
                     _mainSqlConnection = null;
                 }
 
@@ -441,6 +492,7 @@ public class SQLClient : IDisposable
                     }
 
                     _mainSqlConnection = new SqlConnection(getConnectionStr.Result);
+                    _mainConnectionVersion = currentVersion; // if it changed meanwhile, the next call sees the mismatch and replaces it
                 }
 
                 return result.SetMethodSuccess(_mainSqlConnection);
@@ -480,6 +532,8 @@ public class SQLClient : IDisposable
                 return result.SetMethodSuccess(cached);
             }
 
+            int versionBeforeRead = Volatile.Read(ref _credentialVersion);
+
             var getConnectionString = GetCredentials(ConnectionStringKey, RuntimeSettings.ConnectionString);
             if (!getConnectionString.MethodSuccess)
             {
@@ -488,7 +542,15 @@ public class SQLClient : IDisposable
 
             if (_secretStore != null)
             {
-                _cachedConnectionString = getConnectionString.Result;
+                lock (_cacheLock)
+                {
+                    // If the credentials changed while we were reading, what we read may be the deleted or old value.
+                    // Use it for this one call but don't cache it, or every later query would keep using it.
+                    if (_credentialVersion == versionBeforeRead)
+                    {
+                        _cachedConnectionString = getConnectionString.Result;
+                    }
+                }
             }
 
             return result.SetMethodSuccess(getConnectionString.Result);

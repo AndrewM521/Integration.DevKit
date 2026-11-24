@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.12.35707.178
+# Visual Studio Version 18
+VisualStudioVersion = 18.11.12324.101 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Integration.DevKit.Core", "src\Integration.DevKit.Core\Integration.DevKit.Core.csproj", "{814C760B-813D-4C15-8885-C419A17B5B19}"
 EndProject
@@ -40,6 +40,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{02EA681E-C
 	ProjectSection(SolutionItems) = preProject
 		docs\CHANGELOG.md = docs\CHANGELOG.md
 		docs\extending-modules.md = docs\extending-modules.md
+		docs\GettingStarted.md = docs\GettingStarted.md
 		docs\logging.md = docs\logging.md
 		docs\README.md = docs\README.md
 	EndProjectSection

@@ -177,6 +177,33 @@ public class AuthClientTests
         Assert.Equal("abc", apiRequest.Headers.GetValues("X-Default").Single());
     }
 
+    [Theory]
+    [InlineData("/https://login.example.org/oauth/token")]
+    [InlineData("//https://login.example.org/oauth/token")]
+    public async Task LeadingSlashBeforeAbsoluteUrl_NeverSendsDefaultHeadersToTheOtherHost(string tokenEndpoint)
+    {
+        // The raw string looked relative, so the main client (with X-Default) was picked, then it resolved to the other host
+        var idpHandler = new FakeHttpMessageHandler { Responder = Respond };
+        var settings = new ApiClientSettings { BaseUrl = BaseUrl };
+        settings.DefaultHeaders["X-Default"] = "abc";
+        var (client, apiHandler) = CreateClient(settings, headerFreeClient: () => new HttpClient(idpHandler));
+        client.SetAuthStrategy(new TokenStrategy(tokenEndpoint));
+
+        var result = await client.GetAsync("/Posts").WaitAsync(HangGuard);
+
+        Assert.False(result.MethodSuccess);
+
+        foreach (var request in apiHandler.Requests)
+        {
+            Assert.Equal("example.com", request.RequestUri!.Host);
+        }
+
+        foreach (var request in idpHandler.Requests)
+        {
+            Assert.False(request.Headers.Contains("X-Default"));
+        }
+    }
+
     [Fact]
     public async Task DifferentHost_WhenHeaderFreeClientCannotBeCreated_ReturnsFailureInsteadOfThrowing()
     {

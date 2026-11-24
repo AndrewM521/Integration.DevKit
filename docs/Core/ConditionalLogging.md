@@ -30,7 +30,7 @@ public class MyService
 
     public MyService(ILoggerFactory? loggerFactory = null)
     {
-        _logger = loggerFactory.CreateConditionalLogger(nameof(MyService), () => EnableLogging);
+        _logger = loggerFactory.CreateConditionalLogger<MyService>(() => EnableLogging);
     }
 
     public void DoWork()
@@ -42,12 +42,28 @@ public class MyService
 
 The `isEnabled` delegate runs on every log call, so keep it cheap, for example reading a property.
 
+`CreateConditionalLogger<T>` names the log category after the full type name (`MyApp.Services.MyService`), the same as `ILogger<T>`. Every DevKit module uses it, so its categories are namespaced (`Integration.DevKit.RESTApiMgmt.ApiManager`, `Integration.DevKit.TaskMgmt.TaskManager`, ...) and you can filter a whole module at once:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Integration.DevKit": "Information",
+      "Integration.DevKit.TaskMgmt": "Warning"
+    }
+  }
+}
+```
+
+Use the `string` overload only when you need a category that isn't a type name.
+
 ## API reference
 
 ```csharp
 public static class LoggerFactoryExtensions
 {
-    // Returns null if factory is null.
+    // Both return null if factory is null.
+    public static ILogger? CreateConditionalLogger<T>(this ILoggerFactory? factory, Func<bool> isEnabled);
     public static ILogger? CreateConditionalLogger(this ILoggerFactory? factory, string categoryName, Func<bool> isEnabled);
 }
 ```

@@ -59,19 +59,29 @@ public static class Service_CredentialMgmt
             // AddThreadLocks() itself.
             services.AddThreadLocks(configuration);
 
-            services.AddDataProtection()
+            // The store gets its OWN Data Protection setup in a private service collection. Calling AddDataProtection()
+            // on the host's services changed the host's application name and key folder too, which broke the host's own
+            // protected payloads (auth cookies, antiforgery) and moved its master keys into KeysFolder.
+            // Same ApplicationName and KeysFolder as before, so existing .secret files still decrypt.
+            // NOTE: a key protector the host sets up (ProtectKeysWithDpapi etc) does not apply to this key ring.
+            services.TryAddSingleton(sp =>
+            {
+                ServiceCollection dataProtectionServices = new ServiceCollection();
+                dataProtectionServices.AddDataProtection()
                     .SetApplicationName(applicationName)
                     .PersistKeysToFileSystem(new DirectoryInfo(keysFolder));
 
-            services.TryAddSingleton(sp =>
-                new FileSecretStore(
-                    sp.GetRequiredService<IDataProtectionProvider>(),
+                // Not disposed: it lives as long as the store, which is a singleton for the app's lifetime
+                IDataProtectionProvider dataProtectionProvider = dataProtectionServices.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>();
+
+                return new FileSecretStore(
+                    dataProtectionProvider,
                     applicationName,
                     secretsFolder,
                     sp.GetRequiredService<ThreadLockManager>(),
                     sp.GetService<ILoggerFactory>(),
-                    enableLogging)
-            );
+                    enableLogging);
+            });
         }
     };
 

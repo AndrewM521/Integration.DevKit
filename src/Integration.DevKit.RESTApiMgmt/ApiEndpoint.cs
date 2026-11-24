@@ -129,7 +129,13 @@ public class ApiEndpoint
             {
                 if (kvp.Value != null)
                 {
-                    url += $"/{Uri.EscapeDataString(kvp.Key)}/{Uri.EscapeDataString(FormatValue(kvp.Value))}";
+                    string keyStr = kvp.Key;
+                    string valueStr = FormatValue(kvp.Value);
+
+                    ThrowIfDotSegment(keyStr);
+                    ThrowIfDotSegment(valueStr);
+
+                    url += $"/{Uri.EscapeDataString(keyStr)}/{Uri.EscapeDataString(valueStr)}";
                 }
             }
 
@@ -163,7 +169,11 @@ public class ApiEndpoint
             {
                 if (val != null)
                 {
-                    url += $"/{Uri.EscapeDataString(FormatValue(val))}";
+                    string valueStr = FormatValue(val);
+
+                    ThrowIfDotSegment(valueStr);
+
+                    url += $"/{Uri.EscapeDataString(valueStr)}";
                 }
             }
 
@@ -175,6 +185,19 @@ public class ApiEndpoint
         }
     }
     #endregion
+
+    /// <summary>
+    /// Throws when a path segment is exactly "." or "..". EscapeDataString leaves dots alone, so these would
+    /// move the request to the parent route ("users/5/notes/.." becomes "users/5/"). Escaping them as %2E is NOT
+    /// a fix because servers and Uri can decode it back, so they are rejected instead. "file.txt" or "1.5" are fine.
+    /// </summary>
+    private static void ThrowIfDotSegment(string segment)
+    {
+        if (segment == "." || segment == "..")
+        {
+            throw new ArgumentException($"Path segment '{segment}' is not allowed, it would change the route instead of naming a resource.");
+        }
+    }
 
     /// <summary>
     /// Formats a URL value the same way on every machine: dates as ISO 8601 (round-trip <c>"o"</c>),

@@ -1,5 +1,6 @@
 using Integration.DevKit.CredentialMgmt.Implementations;
 using Integration.DevKit.ThreadLocks;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -51,6 +52,42 @@ public class Service_CredentialMgmtTests : IDisposable
         var store = provider.GetRequiredService<FileSecretStore>();
 
         Assert.Equal("TestApp", store.StoreName);
+    }
+
+    [Fact]
+    public void AddCredentialMgmt_FileProvider_LeavesTheHostsDataProtectionAlone()
+    {
+        // The File provider used to call AddDataProtection() on the host's services, which changed the host's
+        // application name and key folder, so payloads the host protected earlier stopped decrypting
+        string hostKeys = Path.Combine(_tempDir, "host-keys");
+        string libKeys = Path.Combine(_tempDir, "keys");
+
+        var hostOnly = new ServiceCollection();
+        hostOnly.AddDataProtection().SetApplicationName("HostApp").PersistKeysToFileSystem(new DirectoryInfo(hostKeys));
+        string protectedByHost = hostOnly.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>().CreateProtector("host").Protect("dummy-host-value");
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Integration.DevKit:CredentialManagement:Provider"] = "File",
+                ["Integration.DevKit:CredentialManagement:Options:ApplicationName"] = "TestApp",
+                ["Integration.DevKit:CredentialManagement:Options:SecretsFolder"] = Path.Combine(_tempDir, "secrets"),
+                ["Integration.DevKit:CredentialManagement:Options:KeysFolder"] = libKeys
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HostApp").PersistKeysToFileSystem(new DirectoryInfo(hostKeys));
+        services.AddCredentialMgmt(config);
+        var provider = services.BuildServiceProvider();
+
+        Assert.True(provider.GetRequiredService<FileSecretStore>().SetKey("Api", "Key", "value").MethodSuccess);
+
+        string unprotected = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector("host").Unprotect(protectedByHost);
+
+        Assert.Equal("dummy-host-value", unprotected);
+        Assert.Single(Directory.GetFiles(hostKeys, "key-*.xml"));
+        Assert.Single(Directory.GetFiles(libKeys, "key-*.xml"));
     }
 
     [Fact]

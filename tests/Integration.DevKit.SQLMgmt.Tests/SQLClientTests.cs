@@ -160,4 +160,77 @@ public class SQLClientTests
         await client.RunNonQueryCommandAsync("SELECT 1;", System.Data.CommandType.Text, cancellationToken: cts.Token);
         store.Verify(s => s.GetKey("SQLClient(Main)", "ConnectionString"), Times.Exactly(2));
     }
+
+    private static OperationResult<string> RunCanceledQuery(SQLClient client)
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // A canceled token stops the call at OpenAsync, after the connection string was resolved
+        var run = client.RunNonQueryCommandAsync("SELECT 1;", System.Data.CommandType.Text, cancellationToken: cts.Token).GetAwaiter().GetResult();
+
+        return new OperationResult<string>().SetMethodFailure(run.Exception);
+    }
+
+    [Fact]
+    public void QueryDuringDeleteAllCredentials_DoesNotCacheTheDeletedConnectionString()
+    {
+        // The cache was cleared BEFORE the delete, so a query in between cached the value being deleted and kept using it
+        var client = CreateClient("Main");
+        var store = new Mock<ISecretStore>();
+        bool isDeleted = false;
+
+        store.Setup(s => s.GetKey("SQLClient(Main)", "ConnectionString")).Returns(() =>
+        {
+            if (isDeleted == true)
+            {
+                return new OperationResult<string>().SetMethodFailure(new KeyNotFoundException("gone"));
+            }
+
+            return new OperationResult<string>().SetMethodSuccess("Server=old-dummy;");
+        });
+
+        store.Setup(s => s.DeleteSecret("SQLClient(Main)")).Returns(() =>
+        {
+            RunCanceledQuery(client); // lands between the old cache clear and the delete
+            isDeleted = true;
+
+            return new NullOperationResult().SetMethodSuccess();
+        });
+
+        client.SetSecretStore(store.Object);
+        Assert.True(client.DeleteAllCredentials().MethodSuccess);
+
+        var afterDelete = RunCanceledQuery(client);
+
+        Assert.IsType<KeyNotFoundException>(afterDelete.Exception);
+    }
+
+    [Fact]
+    public void CredentialsChangedWhileAQueryReadsTheStore_OldValueIsNotCached()
+    {
+        // A query that read the old value before SetKey could write it into the cache after the clear
+        var client = CreateClient("Main");
+        var store = new Mock<ISecretStore>();
+        int getKeyCount = 0;
+
+        store.Setup(s => s.SetKey("SQLClient(Main)", "ConnectionString", It.IsAny<string>())).Returns(new NullOperationResult().SetMethodSuccess());
+        store.Setup(s => s.GetKey("SQLClient(Main)", "ConnectionString")).Returns(() =>
+        {
+            getKeyCount++;
+
+            if (getKeyCount == 1)
+            {
+                client.SetSecretStoreCredentials("Server=new-dummy;"); // rotation lands mid-read
+            }
+
+            return new OperationResult<string>().SetMethodSuccess("Server=old-dummy;");
+        });
+
+        client.SetSecretStore(store.Object);
+        RunCanceledQuery(client);
+        RunCanceledQuery(client);
+
+        Assert.Equal(2, getKeyCount); // the second query read the store again instead of using the stale value
+    }
 }

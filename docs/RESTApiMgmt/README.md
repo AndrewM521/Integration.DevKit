@@ -81,19 +81,22 @@ else
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `Default_HttpTimeout_Seconds` | `30` | Request timeout used by any client that doesn't set its own `HttpTimeout_Seconds`. Same rules as `HttpTimeout_Seconds`: `0` or a negative value means no timeout. |
+| `Default_MaxResponseContentBytes` | `52428800` (50 MB) | Largest response body read by any client that doesn't set its own `MaxResponseContentBytes`. A bigger response fails instead of being read into memory. `0` or negative means no limit (~2 GB). |
 | `EnableLogging` | `true` | Turns this module's logging on or off, including every `ApiClient` it hands out. Change it at runtime with `apiManager.RuntimeSettings.EnableLogging = false;`; see [Conditional logging](../Core/ConditionalLogging.md) for how this works. |
+| `AllowSameOriginRedirects` | `false` | Follow 301/302/303/307/308 redirects that stay on the same scheme, host and port. Redirects to another origin are **never** followed (they'd carry `X-Api-Key`-style headers and, on 307/308, the body to that host); the 3xx comes back as a failed result. Can be changed at runtime. |
 | `Clients` | `{}` | Named client settings, keyed by client name. Each entry uses the `ApiClientSettings` properties below. Names are matched case-insensitively. `GetClient` throws `KeyNotFoundException` for a name that isn't listed. |
 
 ### `ApiClientSettings` (per named client)
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `BaseUrl` | `"https://example.com"` | Base address for this client. Relative URLs passed to `GetAsync`/etc. are resolved against this. |
+| `BaseUrl` | `"https://example.com"` | Base address for this client. Relative URLs passed to `GetAsync`/etc. are resolved against this, and must stay on its host and under its path: one that would leave it (`"/https://other/x"`, `"../../admin"`, backslashes) fails with `400 BadRequest` without sending. Pass an explicit absolute `https://` URL to call somewhere else. |
 | `MaxConcurrentRequests` | `int.MaxValue` | Maximum requests this client sends at once; extra calls wait. Zero or negative values are coerced to `int.MaxValue` (no limit). |
 | `HttpTimeout_Seconds` | `null` | `null` falls back to the manager's `Default_HttpTimeout_Seconds`. **`0` means no timeout** (mapped to `Timeout.InfiniteTimeSpan`), not "time out immediately" — negative values are coerced to `0`. |
+| `MaxResponseContentBytes` | `null` | `null` falls back to the manager's `Default_MaxResponseContentBytes`. `0` or negative means no limit. |
 | `DefaultHeaders` | `{}` | Headers applied to every request from this client. A header `HttpClient` won't take as a default (e.g. `Content-Type`, which belongs on the request content) is skipped and logged as a warning. |
 
-All named clients share a single `IHttpClientFactory`-managed connection pool internally (they're all created via the fixed factory name `"ApiClient"`); per-client `BaseUrl`, headers, and timeout are applied on top of that shared handler when each `ApiClient` is constructed.
+All named clients share a single `IHttpClientFactory`-managed connection pool internally (they're all created via the fixed factory name `"ApiClient"`); per-client `BaseUrl`, headers, timeout and response limit are applied on top of that shared handler when each `ApiClient` is constructed. Because the handler is shared, cookies are turned off: a shared cookie jar would send one client's session cookie with every other client's requests. An API that needs cookie sessions should use its own `HttpClient`.
 
 ## How to
 

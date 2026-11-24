@@ -122,6 +122,57 @@ public class ProcessManagerTests
     }
 
     [Fact]
+    public async Task DisposingManagedProcess_KillsTheChild_AndFreesTheKey()
+    {
+        // DisposeAsync used to leave the child running and the key stuck as "running" until restart
+        var manager = new ProcessManager(Options.Create(new ProcessLauncherSettings()));
+        var start = manager.StartProcess(ShellCommand("disposed", LongRunningWindowsArgs, LongRunningUnixArgs));
+        Assert.True(start.MethodSuccess);
+        int pid = start.Result.Process!.Id;
+
+        await start.Result.DisposeAsync();
+
+        bool isChildRunning = true;
+        try
+        {
+            using var child = Process.GetProcessById(pid);
+            isChildRunning = child.WaitForExit(5_000) == false;
+        }
+        catch (ArgumentException)
+        {
+            isChildRunning = false; // already gone
+        }
+
+        Assert.False(isChildRunning);
+        Assert.False(manager.IsRunning("disposed").Result);
+        Assert.True(start.Result.Cancel().MethodSuccess); // safe to call after dispose
+
+        var again = manager.StartProcess(ExitImmediately("disposed"));
+        Assert.True(again.MethodSuccess);
+        await again.Result.MonitorTask!;
+    }
+
+    [Fact]
+    public async Task Output_WithNoNewline_IsCappedAtMaxOutputChars()
+    {
+        // A child writing one long line with no newline used to be buffered in full, MaxOutputLines never applied
+        var manager = new ProcessManager(Options.Create(new ProcessLauncherSettings()));
+        var config = ShellCommand("chars",
+            "/c for /L %i in (1,1,2000) do @<nul set /p=0123456789",
+            "-c \"i=0; while [ $i -lt 2000 ]; do printf 0123456789; i=$((i+1)); done\"");
+        config.MaxOutputChars = 500;
+
+        var start = manager.StartProcess(config);
+        Assert.True(start.MethodSuccess);
+        await start.Result.MonitorTask!;
+
+        string output = start.Result.GetOutput().Result.TrimEnd();
+
+        Assert.Equal(500, output.Length);
+        Assert.StartsWith("0123456789", output);
+    }
+
+    [Fact]
     public void GracefulCancel_WaitsBeforeKillingTheProcess()
     {
         // The monitor used to force kill as soon as the cancel token fired, so the 3-second graceful wait never happened

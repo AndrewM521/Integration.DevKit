@@ -34,7 +34,7 @@ public class ThreadLockManager
     {
         RuntimeSettings = settings?.Value.Clone() ?? new ThreadLockSettings();
 
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(ThreadLockManager), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<ThreadLockManager>(() => RuntimeSettings.EnableLogging);
     }
 
     #region Syncronous Methods

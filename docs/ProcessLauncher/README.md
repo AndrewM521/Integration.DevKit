@@ -12,6 +12,7 @@ Start and supervise external processes with output capture, cancellation, and ti
 > - A launched process runs with the same OS-level privileges and user account as your application, and has full access to anything that account can reach (the file system, network, other local processes). It is not contained in any way by this SDK.
 > - Only launch binaries/scripts from a trusted, ideally pinned/verified source (e.g. bundled with your app, or fetched from a location you control with integrity checks) — not something downloaded or referenced dynamically at runtime from an untrusted source.
 > - `ShowWindow = false` captures stdout/stderr into memory (see below) but still does not limit what the child process can do; it only affects window visibility and stream redirection.
+> - `UseShellExecute = true` launches through the OS shell, which looks for a bare `Command` (e.g. `cmd.exe`) in `WorkingDirectory` **first**. Anyone who can write a file there can replace the program. Use a fully qualified `Command` path whenever you turn it on. `ShowWindow` no longer turns the shell on.
 
 ## Why it exists
 
@@ -87,6 +88,8 @@ public class ManagedProcessConfig
     public string? WorkingDirectory { get; init; } = Environment.CurrentDirectory;
     public int TimeoutSeconds { get; set; } = -1;
     public int MaxOutputLines { get; set; } = 10_000;
+    public int MaxOutputChars { get; set; } = 4 * 1024 * 1024;
+    public bool UseShellExecute { get; init; } = false;
 }
 ```
 
@@ -96,19 +99,23 @@ public class ManagedProcessConfig
 | `ShowWindow` | Also controls whether stdout/stderr are captured — see the warning below. |
 | `WorkingDirectory` | Defaults to the current directory **at the moment this config instance is constructed**, not re-evaluated later. |
 | `TimeoutSeconds` | `0` or a negative value (including the `-1` default) means no timeout; a positive value is the wall-clock limit in seconds before the process is force-killed. |
-| `MaxOutputLines` | Most lines kept for each of stdout and stderr (default `10_000`). Older lines are dropped once the limit is reached, so a long-running, chatty process can't grow memory without limit. `0` or less keeps everything. |
+| `MaxOutputLines` | Most lines kept for each of stdout and stderr (default `10_000`). Older lines are dropped once the limit is reached. `0` or less keeps every line. |
+| `MaxOutputChars` | Most characters kept for each of stdout and stderr (default 4M chars, about 8 MB per stream). This is the real memory bound: older lines are dropped once it's reached, and a single line longer than the limit is cut off. The rest of the output is still read and thrown away, so the child never blocks on a full pipe. `0` or less keeps everything. |
+| `UseShellExecute` | Default `false`. Launches through the OS shell (to open a document or URL with its associated app, or use shell verbs). Output is never captured when this is on. See the security warning above about bare commands. |
 
-> **stdout/stderr capture is tied to `ShowWindow`.** Output is only captured when `ShowWindow == false` (internally this maps to `RedirectStandardOutput`/`RedirectStandardError` on the underlying `ProcessStartInfo`). If `ShowWindow == true`, `GetOutput()`/`GetError()` will always return empty strings. If you need to capture output, set `ShowWindow = false`.
+> **stdout/stderr are only captured when `ShowWindow == false` and `UseShellExecute == false`.** Otherwise `GetOutput()`/`GetError()` always return empty strings. `ShowWindow = true` shows the window without going through the shell.
 
 ## How to
 
 ### Start a process and wait for it
 
-`StartProcess` fails (as a failed `OperationResult`, not a thrown exception) for an empty `Command` or a `ProcessKey` that's already running. `WaitForExitAsync` wraps .NET's `Process.WaitForExitAsync`, so it returns as soon as the process exits (and its redirected output has been read).
+`StartProcess` fails (as a failed `OperationResult`, not a thrown exception) for an empty `Command` or a `ProcessKey` that's already running. `WaitForExitAsync` wraps .NET's `Process.WaitForExitAsync`, so it returns as soon as the process exits. To be sure all captured output has been read too, await the `ManagedProcess.MonitorTask` instead.
+
+Disposing a `ManagedProcess` (e.g. `await using`) kills its process tree if it's still running and frees its `ProcessKey`.
 
 ### Capture output
 
-Set `ShowWindow = false`, then read `GetOutput()`/`GetError()` on the `ManagedProcess` returned by `StartProcess`. Both are safe to call while the process is still writing. Only the newest `MaxOutputLines` lines of each stream are kept.
+Set `ShowWindow = false`, then read `GetOutput()`/`GetError()` on the `ManagedProcess` returned by `StartProcess`. Both are safe to call while the process is still writing. Only the newest `MaxOutputLines` lines (and at most `MaxOutputChars` characters) of each stream are kept. After `await managedProcess.MonitorTask`, the output is complete.
 
 ### Shutdown
 

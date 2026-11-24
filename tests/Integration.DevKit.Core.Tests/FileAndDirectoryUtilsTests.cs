@@ -184,6 +184,31 @@ public class FileUtilsDiskTests : IDisposable
         Assert.Empty(Directory.GetFiles(folder));
     }
 
+    [Theory]
+    [InlineData("../*")]
+    [InlineData("..\\*")]
+    [InlineData("sub/*")]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void DeleteFiles_PatternThatLeavesTheFolderOrMatchesEverything_FailsAndDeletesNothing(string pattern)
+    {
+        // "../*" used to delete files in the parent folder, and "" or "." matched every file in the folder
+        var inner = Path.Combine(_dir, "inner");
+        Directory.CreateDirectory(inner);
+        var outerFile = Path.Combine(_dir, "victim.dummy");
+        var innerFile = Path.Combine(inner, "keep.dummy");
+        File.WriteAllText(outerFile, "x");
+        File.WriteAllText(innerFile, "x");
+
+        var delete = Integration.DevKit.Core.FileUtils.DeleteFiles(inner, pattern);
+
+        Assert.False(delete.MethodSuccess);
+        Assert.IsType<ArgumentException>(delete.Exception);
+        Assert.True(File.Exists(outerFile));
+        Assert.True(File.Exists(innerFile));
+    }
+
     [Fact]
     public void DeleteFiles_DeletesFilesWithoutExtension_AndDoesNotCreateMissingFolders()
     {

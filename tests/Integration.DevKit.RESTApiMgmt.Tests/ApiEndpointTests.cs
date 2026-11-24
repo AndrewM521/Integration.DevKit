@@ -13,6 +13,40 @@ public class ApiEndpointTests
         Assert.Equal("/weather/city/New%20York", url.Result);
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void BuildPositionalUrl_DotSegmentValue_Fails(string value)
+    {
+        // "users/5/notes/.." resolved to "users/5/", so a DELETE on a note hit the parent instead
+        var url = new ApiEndpoint("users/5/notes").BuildPositionalUrl(new List<object> { value });
+
+        Assert.False(url.MethodSuccess);
+        Assert.IsType<ArgumentException>(url.Exception);
+    }
+
+    [Theory]
+    [InlineData("..", "x")]
+    [InlineData("id", "..")]
+    [InlineData("id", ".")]
+    public void BuildSlashUrl_DotSegmentKeyOrValue_Fails(string key, string value)
+    {
+        var url = new ApiEndpoint("users").BuildSlashUrl(new Dictionary<string, object> { [key] = value });
+
+        Assert.False(url.MethodSuccess);
+        Assert.IsType<ArgumentException>(url.Exception);
+    }
+
+    [Fact]
+    public void Builders_ValuesThatOnlyContainDots_StillWork()
+    {
+        var positional = new ApiEndpoint("files").BuildPositionalUrl(new List<object> { "file.txt", 1.5 });
+        var slash = new ApiEndpoint("files").BuildSlashUrl(new Dictionary<string, object> { ["name"] = "file.txt" });
+
+        Assert.Equal("files/file.txt/1.5", positional.Result);
+        Assert.Equal("files/name/file.txt", slash.Result);
+    }
+
     [Fact]
     public void BuildPositionalUrl_ValueWithSpace_EncodesSpaceAsPercent20()
     {

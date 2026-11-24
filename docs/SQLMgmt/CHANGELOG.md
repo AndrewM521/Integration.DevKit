@@ -4,6 +4,12 @@ This changelog covers only the `Integration.DevKit.SQLMgmt` package. See the [ro
 
 ## [3.0.0.0] - 2026-11-16 (current)
 
+### Security
+- A query running while `DeleteCredential`/`DeleteAllCredentials` ran could cache the connection string being deleted (the cache was cleared before the delete), and a query reading the store during `SetSecretStoreCredentials` or `SetSecretStore` could cache the old value after the clear. Either way every later query kept using it. The cache is now cleared after the store changes, and a value read while the credentials changed is used for that one call but never cached.
+- With `UseSingleConnection = true`, changing, deleting or repointing the credentials didn't touch the open connection, so queries kept running as the old login against the old server. The connection is now replaced on the next query after any credential change.
+- With `UseSingleConnection = true`, a failed or canceled call left its connection (and any open transaction or session state) for the next caller. A failed call now drops the connection.
+- **Behavior change:** `ToCsvContent`/`ToCsvContentAsync` were documented as "sanitized" but left spreadsheet formulas alone. Text cells and headers starting with `=`, `+`, `-`, `@`, tab or CR now get a leading `'` so spreadsheets don't run them. Numbers and dates are unchanged. Pass `neutralizeFormulas: false` for the old exact output.
+
 ### Removed
 - **Breaking:** `SQLClient.LogRuntimeSettings` and `SQLManager.LogRuntimeSettings`. They wrote every setting to the logs at Trace level, including the connection string and its password.
 

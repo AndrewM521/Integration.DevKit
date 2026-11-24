@@ -37,4 +37,11 @@ public class ApiClientSettings
     /// If <see langword="null"/>, the underlying system default timeout is used.
     /// </summary>
     public int? HttpTimeout_Seconds { get; set; } = null;
+
+    /// <summary>
+    /// Gets or sets the largest response body, in bytes, this client reads. A bigger response fails instead of being
+    /// read into memory. If <see langword="null"/>, <see cref="ApiManagerSettings.Default_MaxResponseContentBytes"/> is used.
+    /// Zero or negative means no limit (about 2 GB, the most <see cref="HttpClient"/> allows).
+    /// </summary>
+    public long? MaxResponseContentBytes { get; set; } = null;
 }

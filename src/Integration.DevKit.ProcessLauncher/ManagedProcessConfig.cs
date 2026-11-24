@@ -74,4 +74,31 @@ public class ManagedProcessConfig
     /// Zero or negative keeps every line, which grows without limit for long-running, chatty processes.
     /// </value>
     public int MaxOutputLines { get; set; } = 10_000;
+
+    /// <summary>
+    /// Gets the maximum number of characters kept for each of standard output and standard error.
+    /// </summary>
+    /// <value>
+    /// Defaults to 4,194,304 (4M chars, about 8 MB per stream). When the limit is reached the oldest lines are dropped,
+    /// and a single line longer than the limit is cut off at the limit. Zero or negative keeps everything.
+    /// </value>
+    /// <remarks>
+    /// <see cref="MaxOutputLines"/> alone does not bound memory, a child that writes one huge line (or never writes a
+    /// newline) would be buffered in full. The output is still read to the end so the child never blocks on a full pipe.
+    /// </remarks>
+    public int MaxOutputChars { get; set; } = 4 * 1024 * 1024; // 4M chars
+
+    /// <summary>
+    /// Gets a value indicating whether the process is launched through the operating system shell.
+    /// </summary>
+    /// <value>
+    /// Defaults to <see langword="false"/>. Only set this when shell features are needed (opening a document or URL
+    /// with its associated app, shell verbs). Output is never captured when this is <see langword="true"/>.
+    /// </value>
+    /// <remarks>
+    /// NOTE: with the shell, a bare <see cref="Command"/> like "cmd.exe" is looked up in <see cref="WorkingDirectory"/>
+    /// FIRST, so anyone who can write a file into that directory can replace the program. Use a fully qualified
+    /// <see cref="Command"/> path when this is on. <see cref="ShowWindow"/> does not need this setting.
+    /// </remarks>
+    public bool UseShellExecute { get; init; } = false;
 }

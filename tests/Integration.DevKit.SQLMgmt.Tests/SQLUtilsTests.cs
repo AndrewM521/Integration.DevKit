@@ -155,6 +155,39 @@ public class SQLUtilsTests
     }
 
     [Fact]
+    public async Task ToCsvContent_TextStartingLikeAFormula_IsNeutralized_NumbersAreNot()
+    {
+        // A spreadsheet runs "=1+1" (quoted or not) as a formula when the export is opened
+        var table = new DataTable();
+        table.Columns.Add("@x", typeof(string));
+        table.Columns.Add("Amount", typeof(int));
+        table.Rows.Add("=1+1", -5);
+        table.Rows.Add("+SUM(1,1)", 3);
+        table.Rows.Add("plain", 4);
+
+        var csv = table.CreateDataReader().ToCsvContent();
+        var csvAsync = await table.CreateDataReader().ToCsvContentAsync();
+
+        Assert.Equal(new[] { "'@x", "Amount" }, csv[0]);
+        Assert.Equal(new[] { "'=1+1", "-5" }, csv[1]);
+        Assert.Equal(new[] { "\"'+SUM(1,1)\"", "3" }, csv[2]);
+        Assert.Equal(new[] { "plain", "4" }, csv[3]);
+        Assert.Equal(csv, csvAsync);
+    }
+
+    [Fact]
+    public void ToCsvContent_NeutralizeFormulasOff_KeepsTheExactValue()
+    {
+        var table = new DataTable();
+        table.Columns.Add("Value", typeof(string));
+        table.Rows.Add("=1+1");
+
+        var csv = table.CreateDataReader().ToCsvContent(neutralizeFormulas: false);
+
+        Assert.Equal("=1+1", csv[1][0]);
+    }
+
+    [Fact]
     public void ToCsvContent_EscapesCommasAndQuotes()
     {
         var table = new DataTable();

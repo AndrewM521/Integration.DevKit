@@ -111,7 +111,21 @@ Think of `fileName` as a **container name** — a logical grouping of related se
 
 - Each container (`fileName`) is written to its own file: `secretsDir/{ApplicationName}_{fileName}.secret` (invalid filename characters in `fileName` are replaced with `_`).
 - All keys within a container are held as a single JSON dictionary, serialized, and then the **entire JSON blob is encrypted as one unit** using an ASP.NET Core Data Protection `IDataProtector` — only the resulting ciphertext is ever written to disk.
+- Each container's ciphertext is bound to its file name. A `.secret` file copied over another container's file fails to decrypt (`CryptographicException`) instead of handing out the other container's secrets. Files in this format start with `v2:`.
+- **Upgrading:** files written by older versions aren't bound to their container, and `GetKey`/`SetKey`/`DeleteKey` refuse them (`CryptographicException`) until they're converted. Convert them once after upgrading:
+
+  ```csharp
+  var convert = Service_CredentialMgmt.FileSecretStore.ConvertLegacyFiles();
+  if (!convert.MethodSuccess)
+  {
+      logger.LogError(convert.Exception, "Some secret files could not be converted");
+  }
+  ```
+
+  It converts every old-format file of this store and skips ones already converted, so it's safe to run again (e.g. at every startup). A file that fails doesn't stop the rest; the result's `AggregateException` names each one. Older package versions can't read converted files.
 - Writes are atomic: content is written to a temporary file, flushed to disk, then moved into place, so a crash or power cut mid-write can't leave a corrupted secrets file.
+- Several processes can share one `SecretsFolder` (scaled-out instances, a separate rotation tool). Every write holds a `<container>.secret.lock` file open exclusively for its whole read-change-write, so one process can't undo another's `DeleteKey` or rotation. The lock is released by the OS if a process dies. The `.lock` files are left in the folder on purpose. This works on local disks and SMB shares, but not reliably on NFS.
+- **Not detected:** restoring an older copy of a `.secret` file (e.g. from a backup) brings back whatever it held, including keys deleted or rotated since. Keep write access to `SecretsFolder` limited to the service account, and treat restoring a backup as rolling the secrets back.
 - `GetKey` decrypts and re-parses the file on every call — there's no in-memory cache, so reads always reflect the latest state on disk (and updating a value is always visible to subsequent reads without a restart).
 - `DeleteKey` and `DeleteSecret` are idempotent — deleting a key or container that doesn't exist returns success rather than failing.
 - Values are stored exactly as given; only the encrypted blob as a whole is trimmed.
@@ -120,7 +134,7 @@ Think of `fileName` as a **container name** — a logical grouping of related se
 
 The `"File"` provider configures ASP.NET Core Data Protection to persist its key ring to `KeysFolder` as XML files (`PersistKeysToFileSystem`). This is what actually encrypts/decrypts your secrets — protect `KeysFolder` with the same care as the secrets themselves (file-system permissions, backup/rotation policy), since anyone with read access to the key ring plus the `.secret` files can decrypt them. Data Protection does not encrypt the key ring itself unless you additionally configure a key-ring protector (e.g. Windows DPAPI or a certificate) — this module doesn't configure one, so treat `KeysFolder` as sensitive, access-controlled storage.
 
-> **Known quirk:** internally, the Data Protection "purpose" string used to create the protector is hardcoded to the literal `"FileSecretStore"` rather than your `applicationName` — `applicationName` only affects the Data Protection application discriminator (`SetApplicationName`), not the protector purpose itself. This doesn't weaken security, but it means the purpose string is the same across every application using this module rather than being application-specific.
+> **Known quirk:** internally, the Data Protection "purpose" string used to create the protector is hardcoded to the literal `"FileSecretStore"` rather than your `applicationName` — `applicationName` only affects the Data Protection application discriminator (`SetApplicationName`), not the protector purpose itself. This doesn't weaken security, but it means the purpose string is the same across every application using this module rather than being application-specific. Each container then adds its own file name as a sub-purpose, which is what stops one container's file from decrypting as another's.
 
 ### Read secrets from configuration
 

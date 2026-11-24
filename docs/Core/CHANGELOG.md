@@ -4,6 +4,9 @@ This changelog covers only the `Integration.DevKit.Core` package. See the [root 
 
 ## [3.0.0.0] - 2026-11-16 (current)
 
+### Security
+- **Breaking:** `DirectoryUtils.GetFiles` (and so `FileUtils.DeleteFiles`) rejects a search pattern that is empty, `"."`, `".."`, or contains `/` or `\`. `"../*"` used to list (and delete) files in the parent folder, and `""` or `"."` matched every file. `DeleteFiles` also double-checks that each file is directly inside the target folder before deleting it.
+
 ### Removed
 - **Breaking:** `OnDemand_Registry` and the public `OnDemand_Lifetime` class. The host now owns its service collection, and its lifetime is resolved through `IHostApplicationLifetime`.
 - **Breaking:** configuration protection is gone: `IConfigProtector`, `AesConfigProtector`, `Base64ConfigProtector`, `ConfigProtectorContract`, `EncryptionOptions`, `JsonEncryptor`, `JsonDecryptor`, `DecryptionConfigSource`/`DecryptionConfigProvider`, and the `EncryptJsonOnBuild`/`DecryptJsonOnBuild` extensions. Use a secret store such as [Credential Management](../CredentialMgmt/README.md) for credentials instead. Values already encrypted with an `ENCv1|...` prefix must be decrypted back to plain values (or moved to a secret store) before upgrading, or they will be read as literal strings.
@@ -11,6 +14,7 @@ This changelog covers only the `Integration.DevKit.Core` package. See the [root 
 
 ### Added
 - `DictionaryUtils` key paths can step into lists by position, like `JsonUtils` paths: `GetValue<int>(dict, "orders.0.id")`.
+- `LoggerFactoryExtensions.CreateConditionalLogger<T>(isEnabled)`: names the log category after the full type name, like `ILogger<T>`. The `string` overload is unchanged.
 
 ### Fixed
 - `FileUtils.WriteToFile`/`WriteToFileAsync` with empty content and `append: false` now truncates the file. Previously it returned success and left the old content in place. Appending empty content is still a no-op.

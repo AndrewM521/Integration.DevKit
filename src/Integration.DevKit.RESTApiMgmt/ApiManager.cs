@@ -59,7 +59,7 @@ public class ApiManager : IAsyncDisposable
 
         _httpFactory = httpFactory;
 
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(ApiManager), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<ApiManager>(() => RuntimeSettings.EnableLogging);
     }
 
 

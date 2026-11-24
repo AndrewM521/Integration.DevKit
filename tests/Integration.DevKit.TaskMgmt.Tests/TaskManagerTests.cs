@@ -374,6 +374,51 @@ public class TaskManagerTests
     }
 
     [Fact]
+    public async Task CancelDuringScheduleWait_RunningTaskWaitsForParallelIterationsToFinish()
+    {
+        // The strategy wait threw on cancel, which skipped the WhenAll, so RunningTask finished (and the key was freed)
+        // while iterations were still running
+        var manager = CreateManager();
+        int running = 0;
+        var task = new FakeManagedTask("cancel-in-wait")
+        {
+            Work = async handle =>
+            {
+                Interlocked.Increment(ref running);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, handle.CancelationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Honors the cancel but takes a moment to clean up, inside the 1 second grace period
+                    await Task.Delay(500);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref running);
+                }
+            }
+        };
+
+        var start = await manager.StartTask(task, TaskExecutionMode.Asyncronous, new ManagedTaskSettings
+        {
+            MaxIterations = -1,
+            IterationExecutionMode = ManagedTaskExecutionMode.Parallel,
+            MaxConcurrentParallelTasks = 4,
+            IterationStrategy = new TimeStrategy_Interval(TimeSpan.FromMilliseconds(300), new TimeStrategySettings())
+        });
+        Assert.True(start.MethodSuccess);
+
+        await WaitUntilAsync(() => Volatile.Read(ref running) > 0, 3000);
+        manager.CancelTask(task.TaskKey);
+        await start.Result.RunningTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, Volatile.Read(ref running));
+        Assert.False(manager.IsTaskRunning(task.TaskKey).Result);
+    }
+
+    [Fact]
     public async Task ParallelWithNothingToMakeTheLoopWait_IsRejected()
     {
         var manager = CreateManager();

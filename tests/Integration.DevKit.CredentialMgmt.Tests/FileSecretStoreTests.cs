@@ -225,6 +225,125 @@ public class FileSecretStoreTests : IDisposable
     }
 
     [Fact]
+    public void FileCopiedOverAnotherContainer_FailsToDecrypt()
+    {
+        // Every container used one protector, so container A's file copied over B's decrypted fine and B returned A's secrets
+        var store = CreateStore();
+        Assert.True(store.SetKey("ContainerA", "ConnectionString", "dummy-A").MethodSuccess);
+        Assert.True(store.SetKey("ContainerB", "ConnectionString", "dummy-B").MethodSuccess);
+
+        string secretsDir = Path.Combine(_tempDir, "secrets");
+        File.Copy(Path.Combine(secretsDir, "TestApp_ContainerA.secret"), Path.Combine(secretsDir, "TestApp_ContainerB.secret"), overwrite: true);
+
+        var get = store.GetKey("ContainerB", "ConnectionString");
+
+        Assert.False(get.MethodSuccess);
+        Assert.IsAssignableFrom<System.Security.Cryptography.CryptographicException>(get.Exception);
+        Assert.Equal("dummy-A", store.GetKey("ContainerA", "ConnectionString").Result);
+    }
+
+    private string WriteLegacyFormatFile(string containerName, string json)
+    {
+        // The old format: the store-wide protector with no container binding and no "v2:" prefix
+        string secretsDir = Path.Combine(_tempDir, "secrets");
+        Directory.CreateDirectory(secretsDir);
+        string path = Path.Combine(secretsDir, $"TestApp_{containerName}.secret");
+        File.WriteAllText(path, _provider.CreateProtector("FileSecretStore").Protect(json));
+
+        return path;
+    }
+
+    [Fact]
+    public void LegacyFormatFile_IsRejectedByTheRegularMethods_AndLeftUntouched()
+    {
+        string path = WriteLegacyFormatFile("old", "{\"username\":\"alice\"}");
+        string before = File.ReadAllText(path);
+        var store = CreateStore();
+
+        var get = store.GetKey("old", "username");
+        var set = store.SetKey("old", "password", "x");
+
+        Assert.False(get.MethodSuccess);
+        Assert.IsAssignableFrom<System.Security.Cryptography.CryptographicException>(get.Exception);
+        Assert.False(set.MethodSuccess); // must not replace the old secrets with a container holding only the new key
+        Assert.Equal(before, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void ConvertLegacyFiles_ConvertsOldFiles_AndSkipsOnesAlreadyConverted()
+    {
+        string oldPath = WriteLegacyFormatFile("old", "{\"username\":\"alice\"}");
+        var store = CreateStore();
+        Assert.True(store.SetKey("new", "username", "bob").MethodSuccess);
+
+        var first = store.ConvertLegacyFiles();
+        var second = store.ConvertLegacyFiles();
+
+        Assert.True(first.MethodSuccess, first.Exception?.ToString());
+        Assert.Equal(1, first.Result);
+        Assert.True(second.MethodSuccess);
+        Assert.Equal(0, second.Result);
+        Assert.StartsWith("v2:", File.ReadAllText(oldPath));
+        Assert.Equal("alice", store.GetKey("old", "username").Result);
+        Assert.Equal("bob", store.GetKey("new", "username").Result);
+    }
+
+    [Fact]
+    public void ConvertLegacyFiles_OneUnreadableFile_StillConvertsTheRest()
+    {
+        WriteLegacyFormatFile("good", "{\"username\":\"alice\"}");
+        string secretsDir = Path.Combine(_tempDir, "secrets");
+        File.WriteAllText(Path.Combine(secretsDir, "TestApp_broken.secret"), "not-ciphertext");
+        var store = CreateStore();
+
+        var convert = store.ConvertLegacyFiles();
+
+        Assert.False(convert.MethodSuccess);
+        Assert.Single(Assert.IsType<AggregateException>(convert.Exception).InnerExceptions);
+        Assert.Equal("alice", store.GetKey("good", "username").Result);
+    }
+
+    [Fact]
+    public void ConvertLegacyFiles_NoSecretsFolderYet_ConvertsNothing()
+    {
+        var convert = CreateStore().ConvertLegacyFiles();
+
+        Assert.True(convert.MethodSuccess);
+        Assert.Equal(0, convert.Result);
+    }
+
+    [Fact]
+    public async Task TwoStoresWithSeparateLockManagers_NoLostUpdates()
+    {
+        // Separate ThreadLockManagers behave like two processes: the in-process lock doesn't see the other one.
+        // Before the lock file, each could load the same state and one save wiped the other's keys.
+        string secretsDir = Path.Combine(_tempDir, "secrets");
+        var storeA = new FileSecretStore(_provider, "TestApp", secretsDir, new ThreadLockManager());
+        var storeB = new FileSecretStore(_provider, "TestApp", secretsDir, new ThreadLockManager());
+        const int writesPerStore = 15;
+
+        // The first write creates the key ring, which is slow enough to push queued writers past the lock wait
+        Assert.True(storeA.SetKey("warm-up", "key", "value").MethodSuccess);
+
+        List<Task> writes = new List<Task>();
+
+        for (int i = 0; i < writesPerStore; i++)
+        {
+            int index = i;
+            writes.Add(Task.Run(() => Assert.True(storeA.SetKey("shared", $"a{index}", "x").MethodSuccess)));
+            writes.Add(Task.Run(() => Assert.True(storeB.SetKey("shared", $"b{index}", "x").MethodSuccess)));
+        }
+
+        await Task.WhenAll(writes);
+
+        for (int i = 0; i < writesPerStore; i++)
+        {
+            Assert.True(storeA.GetKey("shared", $"a{i}").MethodSuccess, $"a{i} was lost");
+            Assert.True(storeA.GetKey("shared", $"b{i}").MethodSuccess, $"b{i} was lost");
+        }
+    }
+
+    [Fact]
     public void ContainerNamesThatShareAFile_ShareOneLock()
     {
         // "a/b" and "a_b" both save to TestApp_a_b.secret; with separate locks, parallel writes lost each other's keys

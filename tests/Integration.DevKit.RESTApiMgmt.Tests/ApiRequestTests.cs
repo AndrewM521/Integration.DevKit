@@ -112,6 +112,37 @@ public class ApiRequestTests
         Assert.Equal(expectedUrl, result.RequestUrl);
     }
 
+    [Theory]
+    [InlineData("/https://evil.test/x")]
+    [InlineData("//https://evil.test/x")]
+    [InlineData("\\/evil.test/x")]
+    [InlineData("/\\/evil.test/x")]
+    [InlineData("../../admin")]
+    public async Task GetAsync_RelativeEndpointThatEscapesBaseUrl_FailsAndNeverSends(string endpoint)
+    {
+        // These used to resolve to another host (or above the base path) and carry the client's default headers there
+        var (client, handler) = CreateClient("https://example.com/api/v1/");
+        client.DefaultRequestHeaders.Add("X-Api-Key", "DUMMY-KEY");
+
+        var result = await ApiRequest.GetAsync(client, endpoint);
+
+        Assert.False(result.MethodSuccess);
+        Assert.Equal(HttpStatusCode.BadRequest, result.StatusCode);
+        Assert.IsType<ArgumentException>(result.Exception, exactMatch: false);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task GetAsync_ExplicitAbsoluteUrlOnAnotherHost_IsStillAllowed()
+    {
+        var (client, handler) = CreateClient("https://example.com/api/");
+
+        var result = await ApiRequest.GetAsync(client, "https://other.example.org/x");
+
+        Assert.True(result.MethodSuccess);
+        Assert.Equal("https://other.example.org/x", Assert.Single(handler.Requests).RequestUri!.ToString());
+    }
+
     [Fact]
     public async Task GetAsync_WithoutBaseAddress_UsesEndpointAsAbsoluteUrl()
     {

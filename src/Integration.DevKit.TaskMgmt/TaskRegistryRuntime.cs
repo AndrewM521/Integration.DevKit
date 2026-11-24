@@ -37,7 +37,7 @@ internal class TaskRegistryRuntime
         _taskRegistry = taskRegistry;
         _taskManager = taskManager;
 
-        _logger = loggerFactory?.CreateConditionalLogger("Managed Task Registry", () => taskManager.RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<TaskRegistryRuntime>(() => taskManager.RuntimeSettings.EnableLogging);
     }
 
     /// <summary>

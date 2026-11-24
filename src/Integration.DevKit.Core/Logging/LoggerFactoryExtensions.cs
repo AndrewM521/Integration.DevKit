@@ -28,4 +28,29 @@ public static class LoggerFactoryExtensions
     {
         return factory == null ? null : new ConditionalLogger(factory.CreateLogger(categoryName), isEnabled);
     }
+
+    /// <summary>
+    /// Creates a conditional logger whose category is the full name of <typeparamref name="T"/>
+    /// (e.g. <c>Integration.DevKit.RESTApiMgmt.ApiManager</c>), the same as <c>ILogger&lt;T&gt;</c>.
+    /// See <see cref="CreateConditionalLogger(ILoggerFactory?, string, Func{bool})"/> for how the toggle works.
+    /// </summary>
+    /// <typeparam name="T">The class the logger belongs to.</typeparam>
+    /// <param name="factory">The factory to create the underlying logger from. If null, no logger is created.</param>
+    /// <param name="isEnabled">Invoked on every logging call to decide whether it should be written.</param>
+    /// <returns>A conditional logger, or null if <paramref name="factory"/> is null.</returns>
+    /// <remarks>
+    /// Using the type instead of a hand-written name means the category follows the class through renames, and
+    /// log filters can target a whole module by namespace (e.g. <c>"Integration.DevKit.TaskMgmt": "Warning"</c>).
+    /// </remarks>
+    public static ILogger? CreateConditionalLogger<T>(this ILoggerFactory? factory, Func<bool> isEnabled)
+    {
+        if (factory == null)
+        {
+            return null;
+        }
+
+        ILogger typedLogger = factory.CreateLogger<T>();
+
+        return new ConditionalLogger(typedLogger, isEnabled);
+    }
 }

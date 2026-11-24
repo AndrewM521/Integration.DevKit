@@ -4,6 +4,16 @@ This changelog covers only the `Integration.DevKit.RESTApiMgmt` package. See the
 
 ## [3.0.0.0] - 2026-11-16 (current)
 
+### Security
+- **Breaking:** a relative endpoint can no longer leave the client's `BaseUrl`. `"/https://evil.test/x"` (the leading slash was trimmed, leaving an absolute URL), backslash forms like `"/\/evil.test/x"`, and `".."` paths above the base path all resolved somewhere else and carried the client's default headers and auth along. These now fail with `400 BadRequest` and nothing is sent. Explicit absolute `http(s)://` URLs still work as before.
+- `AuthClient` picked between the main client and the header-free one by looking at the raw endpoint string, so `"/https://other/token"` looked relative and went out with the main client's default headers. It now decides from the resolved URL.
+- **Breaking:** automatic redirects are turned off for the `"ApiClient"` HTTP client. .NET followed redirects to any host and forwarded custom headers like `X-Api-Key`, and on 307/308 also the request body. A 3xx now comes back as a failed result. Set the new `ApiManagerSettings.AllowSameOriginRedirects = true` to follow redirects that stay on the same scheme, host and port. Redirects to another origin are never followed.
+- A malformed `Authorization` (or other parsed) default header was logged in full at Warning level, because .NET's `FormatException` quotes the value. The error now names only the header.
+- **Breaking:** `ApiEndpoint.BuildSlashUrl` and `BuildPositionalUrl` fail when a key or value is exactly `"."` or `".."`. These moved the request to the parent route (`"users/5/notes/.."` became `"users/5/"`). Values that only contain dots, like `"file.txt"` or `1.5`, still work.
+
+- **Breaking:** cookies are turned off for the `"ApiClient"` HTTP client. Every client shares one pooled handler, so they also shared one cookie jar: a session cookie set for one client's credentials was sent with every other client's (and the header-free auth client's) requests to that host. This also stops cookie sessions being dropped at random when the handler rotates every 2 minutes. An API that needs cookies should get its own `HttpClient`.
+- Responses had no size limit (about 2 GB), and every body is read fully into memory and a string. New `ApiManagerSettings.Default_MaxResponseContentBytes` (default 50 MB) and per-client `ApiClientSettings.MaxResponseContentBytes`; a bigger response fails instead of being read. Zero or negative means no limit.
+
 ### Removed
 - **Breaking:** `ApiClient.LogRuntimeSettings` and `ApiManager.LogRuntimeSettings`. They wrote every setting to the logs at Trace level, including default header values such as `Authorization` tokens and API keys.
 - **Breaking:** `ApiClientSettings.Username` and `ApiClientSettings.Password`. `ApiClient` never read them; they predate `IAuthStrategy`. Pass credentials to your `IAuthStrategy` instead, ideally read from a secret store such as [Credential Management](../CredentialMgmt/README.md). Leftover `Username`/`Password` keys in `appsettings.json` are ignored by configuration binding, but should be deleted so plain-text credentials don't linger in config.
@@ -22,6 +32,7 @@ This changelog covers only the `Integration.DevKit.RESTApiMgmt` package. See the
 - A configured default header that `HttpClient` refuses (e.g. `Content-Type`, which belongs on the request content) was dropped silently. It's still skipped, and now logged as a warning.
 - `ApiEndpoint.BuildQueryUrl` on a route that already has a query (`search?type=all`) added a second `?`. It now adds the parameters with `&`.
 - `ApiClient.Initialize()` after the first request edited the default headers of the `HttpClient` that requests were being sent on, which is not thread-safe: a request sent at the same moment could fail or go out without a header. When the base address, timeout or settings headers change, `Initialize()` now builds a complete new `HttpClient` and only then swaps it in; when none of them changed it keeps the current one. `AddDefaultHeader` still edits the live client, so call it before the client is in use.
+- A malformed endpoint (e.g. `"http:evil.test/x"`) threw `UriFormatException` out of the verb methods instead of returning a failed result. It now returns `400 BadRequest`.
 
 ### Changed
 - **Behavior change:** `ApiEndpoint.BuildSlashUrl`/`BuildPositionalUrl` now encode path segments with `Uri.EscapeDataString`. A space became `+` before, which servers read as a literal plus sign in a path; it is now `%20`.

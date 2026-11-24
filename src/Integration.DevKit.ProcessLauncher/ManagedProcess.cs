@@ -18,9 +18,19 @@ public class ManagedProcess : IAsyncDisposable
     // Lines arrive on background threads while GetOutput/GetError may be reading, so every access is locked
     private readonly Queue<string> _stdout = new Queue<string>();
     private readonly Queue<string> _stderr = new Queue<string>();
+    private int _stdoutChars;
+    private int _stderrChars;
     private readonly int _maxOutputLines;
+    internal readonly int _maxOutputChars;
     internal readonly TimeSpan? _timeout;
     internal readonly CancellationTokenSource _cts = new CancellationTokenSource();
+    private volatile bool _isDisposed;
+
+    /// <summary>
+    /// Set by the <see cref="ProcessManager"/> so disposing this instance also drops it from the manager's list.
+    /// Without it the key stays "running" until the app restarts.
+    /// </summary>
+    internal Action? RemoveFromManager { get; set; }
 
     /// <summary>
     /// Gets a unique identifier associated with this managed process instance.
@@ -60,14 +70,24 @@ public class ManagedProcess : IAsyncDisposable
         ProcessKey = config.ProcessKey;
         _timeout = config.TimeoutSeconds <= 0 ? null : TimeSpan.FromSeconds(config.TimeoutSeconds);
         _maxOutputLines = config.MaxOutputLines;
+        _maxOutputChars = config.MaxOutputChars;
+
+        // ShowWindow used to also turn on UseShellExecute. The shell looks for a bare Command in the WorkingDirectory
+        // first, so a planted "cmd.exe" there would run instead of the real one. Now the shell is its own opt-in setting.
+        bool captureOutput = true;
+
+        if (config.ShowWindow == true || config.UseShellExecute == true)
+        {
+            captureOutput = false; // a visible window shows the output itself, and the shell can't redirect
+        }
 
         _startInfo = new ProcessStartInfo
         {
             FileName = config.Command,
             Arguments = config.Arguments,
-            UseShellExecute = config.ShowWindow,
-            RedirectStandardOutput = !config.ShowWindow,
-            RedirectStandardError = !config.ShowWindow,
+            UseShellExecute = config.UseShellExecute,
+            RedirectStandardOutput = captureOutput,
+            RedirectStandardError = captureOutput,
             CreateNoWindow = !config.ShowWindow,
             WorkingDirectory = config.WorkingDirectory
         };
@@ -103,6 +123,11 @@ public class ManagedProcess : IAsyncDisposable
 
         try
         {
+            if (_isDisposed == true)
+            {
+                return result.SetMethodSuccess(); // DisposeAsync already stopped it
+            }
+
             _cts.Cancel();
 
             if (Process == null || Process.HasExited)
@@ -187,7 +212,7 @@ public class ManagedProcess : IAsyncDisposable
     /// </summary>
     internal void AppendOutput(string line)
     {
-        AppendLine(_stdout, line);
+        AppendLine(_stdout, ref _stdoutChars, line);
     }
 
     /// <summary>
@@ -195,20 +220,100 @@ public class ManagedProcess : IAsyncDisposable
     /// </summary>
     internal void AppendError(string line)
     {
-        AppendLine(_stderr, line);
+        AppendLine(_stderr, ref _stderrChars, line);
     }
 
-    private void AppendLine(Queue<string> lines, string line)
+    private void AppendLine(Queue<string> lines, ref int totalChars, string line)
     {
         lock (lines)
         {
             lines.Enqueue(line);
+            totalChars += line.Length;
 
-            // Drop the oldest lines so a long-running process can't grow memory without limit
-            while (_maxOutputLines > 0 && lines.Count > _maxOutputLines)
+            // Drop the oldest lines so a long-running process can't grow memory without limit.
+            // Count > 1 keeps the newest line, the reader already cut it to MaxOutputChars.
+            while (lines.Count > 1)
             {
-                lines.Dequeue();
+                bool isOverLineLimit = false;
+                bool isOverCharLimit = false;
+
+                if (_maxOutputLines > 0 && lines.Count > _maxOutputLines)
+                {
+                    isOverLineLimit = true;
+                }
+
+                if (_maxOutputChars > 0 && totalChars > _maxOutputChars)
+                {
+                    isOverCharLimit = true;
+                }
+
+                if (isOverLineLimit == false && isOverCharLimit == false)
+                {
+                    break;
+                }
+
+                string droppedLine = lines.Dequeue();
+                totalChars -= droppedLine.Length;
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads a redirected stream to the end and hands each line to <paramref name="appendLine"/>. Replaces
+    /// BeginOutputReadLine, which buffers a whole line no matter how long it is (a child that never writes a newline
+    /// grew the host's memory without limit). Characters past <paramref name="maxLineChars"/> are read and thrown
+    /// away, so the child never blocks on a full pipe.
+    /// </summary>
+    internal static async Task ReadLinesAsync(StreamReader reader, Action<string> appendLine, int maxLineChars, ILogger? logger)
+    {
+        char[] buffer = new char[4096];
+        StringBuilder currentLine = new StringBuilder();
+
+        try
+        {
+            while (true)
+            {
+                int readCount = await reader.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
+                if (readCount == 0)
+                {
+                    break; // end of stream, the child closed it or exited
+                }
+
+                for (int i = 0; i < readCount; i++)
+                {
+                    char c = buffer[i];
+
+                    if (c == '\r')
+                    {
+                        continue; // dropped so "\r\n" ends a line like ReadLine does
+                    }
+
+                    if (c == '\n')
+                    {
+                        appendLine(currentLine.ToString());
+                        currentLine.Clear();
+
+                        continue;
+                    }
+
+                    // Past the limit the char is just thrown away, but the loop keeps reading so the pipe never fills up
+                    if (maxLineChars <= 0 || currentLine.Length < maxLineChars)
+                    {
+                        currentLine.Append(c);
+                    }
+                }
+            }
+
+            // Last line without a newline at the end
+            if (currentLine.Length > 0)
+            {
+                appendLine(currentLine.ToString());
+            }
+        }
+        catch (Exception ex)
+        {
+            // The process was disposed or the pipe broke, the output read so far is kept
+            logger?.LogDebug(ex, "Stopped reading process output.");
         }
     }
 
@@ -228,11 +333,17 @@ public class ManagedProcess : IAsyncDisposable
     }
 
     /// <summary>
-    /// Triggers cancellation, awaits the monitor task, and disposes of process handles and stream buffers.
+    /// Triggers cancellation, kills the process tree if it is still running, removes it from the
+    /// <see cref="ProcessManager"/>, and disposes of process handles and stream buffers.
     /// </summary>
     /// <returns>A <see cref="ValueTask"/> representing the asynchronous disposal.</returns>
     public async ValueTask DisposeAsync()
     {
+        if (_isDisposed == true)
+        {
+            return;
+        }
+
         try
         {
             _cts.Cancel();
@@ -240,6 +351,18 @@ public class ManagedProcess : IAsyncDisposable
             if (MonitorTask != null)
             {
                 await MonitorTask;
+            }
+
+            // The monitor only logs on cancel, it doesn't stop the child. Without this kill the child kept running
+            // after dispose with nothing left that could stop it (no timeout, no shutdown cancel, key stuck as running).
+            if (Process != null && Process.HasExited == false)
+            {
+                Process.Kill(true);
+
+                _logger?.LogWarning($"Process '{ProcessKey}' was still running when disposed and was killed.");
+
+                using CancellationTokenSource waitCTS = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await Process.WaitForExitAsync(waitCTS.Token);
             }
         }
         catch (OperationCanceledException)
@@ -252,6 +375,10 @@ public class ManagedProcess : IAsyncDisposable
         }
         finally
         {
+            _isDisposed = true;
+
+            RemoveFromManager?.Invoke();
+
             _cts.Dispose();
             Process?.Dispose();
         }

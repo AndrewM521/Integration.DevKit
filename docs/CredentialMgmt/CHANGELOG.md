@@ -2,7 +2,19 @@
 
 This changelog covers only the `Integration.DevKit.CredentialMgmt` package. See the [root changelog](../CHANGELOG.md) for the full SDK release notes.
 
-## [2.1.2.0] - 2026-11-16 (current)
+## [3.0.0.0] - 2026-11-16 (current)
+
+### Security
+- The `"File"` provider called `AddDataProtection()` on the host's services, which changed the host's own Data Protection application name and key folder. That broke the host's existing protected payloads (auth cookies, antiforgery tokens) and moved its master keys into `KeysFolder`, unencrypted if no key protector was set. `FileSecretStore` now gets its own private Data Protection setup, with the same `ApplicationName` and `KeysFolder`, so existing `.secret` files still decrypt and the host's setup is untouched.
+- **Note:** a key protector the host configures (e.g. `ProtectKeysWithDpapi`) no longer applies to the store's key ring. Restrict access to `KeysFolder` as the README describes.
+- Every container was encrypted with one store-wide protector, so a `.secret` file copied over another container's file decrypted fine and returned the wrong secrets (for `SQLClient`, another client's connection string). Each container is now encrypted with its file name as a Data Protection sub-purpose, and a swapped file fails with `CryptographicException`. New files start with `v2:`.
+- **Breaking, migration needed:** `GetKey`, `SetKey` and `DeleteKey` refuse files in the old format with `CryptographicException` (`SetKey` refusing means it can't replace an unconverted container's secrets with only the new key). Call the new `FileSecretStore.ConvertLegacyFiles()` once after upgrading. It converts every old-format file of the store, skips ones already converted (safe to run at every startup), and returns how many it converted; failed files are reported together in an `AggregateException` without stopping the rest. **Older versions of this package can't read converted files**, so don't roll back the package after converting.
+- The lock around each read-change-write only covered threads in one process. Two processes writing the same container (scaled-out instances, a rotation tool) could each load the same state, and the later save brought back a key the other had just deleted or rotated, with both calls reporting success. Every write (`SetKey`, `DeleteKey`, `DeleteSecret`, `ConvertLegacyFiles`) now also holds a `<container>.secret.lock` file open exclusively. It is released by the OS if a process dies. A call that waits more than 5 seconds for another process fails with `TimeoutException`.
+
+### Changed
+- Version bumped from `2.1.2.0` to `3.0.0.0`. Major version bump because old-format secret files must be converted with `ConvertLegacyFiles()`, and older versions can't read converted files.
+
+## [2.1.2.0] - 2026-11-16
 
 ### Fixed
 - `CompositeSecretReader` threw away each reader's error, so a real failure (e.g. a `CryptographicException` from a lost DataProtection key ring) was reported only as "not found". The returned `KeyNotFoundException` now carries an `AggregateException` with every reader's error as its inner exception.

@@ -41,7 +41,7 @@ public class SQLManager : IAsyncDisposable
 
         RuntimeSettings = settings.Value.Clone();
 
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(SQLManager), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<SQLManager>(() => RuntimeSettings.EnableLogging);
     }
 
     /// <summary>

@@ -38,6 +38,15 @@ public static class Service_RESTApiMgmt
 
         services.AddHttpClient();
 
+        // Every ApiClient uses the "ApiClient" factory entry (see ApiManager.GetClient).
+        // Automatic redirects are OFF: the platform follows them to any host and forwards custom headers like
+        // X-Api-Key (and bodies on 307/308). SameOriginRedirectHandler follows same-origin ones if the setting allows it.
+        // Cookies are OFF: every client shares this one pooled handler, so its cookie jar was shared too, and a session
+        // cookie one client's credentials got was sent with every other client's requests to that host.
+        services.AddHttpClient("ApiClient")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .AddHttpMessageHandler(sp => new SameOriginRedirectHandler(() => sp.GetRequiredService<ApiManager>().RuntimeSettings.AllowSameOriginRedirects));
+
         return services;
     }
 

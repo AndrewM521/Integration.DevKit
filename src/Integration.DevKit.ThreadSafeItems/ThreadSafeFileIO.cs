@@ -46,7 +46,7 @@ public class ThreadSafeFileIO
 
         _threadLockManager = threadLockManager;
         RuntimeSettings = settings?.Value.Clone() ?? new ThreadSafeItemsSettings();
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(ThreadSafeFileIO), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<ThreadSafeFileIO>(() => RuntimeSettings.EnableLogging);
     }
 
     #region Async Methods

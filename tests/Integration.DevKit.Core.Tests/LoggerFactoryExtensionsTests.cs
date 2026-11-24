@@ -23,12 +23,14 @@ public class LoggerFactoryExtensionsTests
     {
         public RecordingLogger Logger { get; } = new();
         public int CreateLoggerCallCount { get; private set; }
+        public string? LastCategoryName { get; private set; }
 
         public void AddProvider(ILoggerProvider provider) { }
 
         public ILogger CreateLogger(string categoryName)
         {
             CreateLoggerCallCount++;
+            LastCategoryName = categoryName;
             return Logger;
         }
 
@@ -41,6 +43,32 @@ public class LoggerFactoryExtensionsTests
         ILoggerFactory? factory = null;
 
         var logger = factory.CreateConditionalLogger("Category", () => true);
+
+        Assert.Null(logger);
+    }
+
+    [Fact]
+    public void CreateConditionalLoggerOfT_UsesTheFullTypeNameAsCategory_AndHonorsTheToggle()
+    {
+        var factory = new RecordingLoggerFactory();
+        bool enabled = true;
+
+        var logger = factory.CreateConditionalLogger<LoggerFactoryExtensionsTests>(() => enabled)!;
+
+        logger.LogInformation("first");
+        enabled = false;
+        logger.LogInformation("suppressed");
+
+        Assert.Equal("Integration.DevKit.Core.Tests.LoggerFactoryExtensionsTests", factory.LastCategoryName);
+        Assert.Equal(1, factory.Logger.LogCount);
+    }
+
+    [Fact]
+    public void CreateConditionalLoggerOfT_NullFactory_ReturnsNull()
+    {
+        ILoggerFactory? factory = null;
+
+        var logger = factory.CreateConditionalLogger<LoggerFactoryExtensionsTests>(() => true);
 
         Assert.Null(logger);
     }

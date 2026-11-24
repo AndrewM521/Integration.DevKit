@@ -70,4 +70,35 @@ public abstract class SecretStoreBase : ISecretStore
     /// Thrown if the ciphertext is corrupted, tampered with, or if the decryption keys have expired/changed.
     /// </exception>
     protected string Decrypt(string ciphertext) => _protector.Unprotect(ciphertext.Trim());
+
+    /// <summary>
+    /// Encrypts a plaintext string bound to <paramref name="subPurpose"/> (e.g. the container's name).
+    /// It can only be decrypted with the same sub-purpose, so ciphertext copied from one container to another fails
+    /// to decrypt instead of silently returning the other container's secrets.
+    /// </summary>
+    /// <param name="plaintext">The sensitive string to encrypt. The string is trimmed before encryption.</param>
+    /// <param name="subPurpose">What the ciphertext belongs to. Use the same value to decrypt it.</param>
+    /// <returns>A Base64-encoded ciphertext string safe for storage.</returns>
+    protected string Encrypt(string plaintext, string subPurpose)
+    {
+        IDataProtector subProtector = _protector.CreateProtector(subPurpose);
+
+        return subProtector.Protect(plaintext.Trim());
+    }
+
+    /// <summary>
+    /// Decrypts a ciphertext string made by <see cref="Encrypt(string, string)"/> with the same <paramref name="subPurpose"/>.
+    /// </summary>
+    /// <param name="ciphertext">The encrypted string retrieved from storage.</param>
+    /// <param name="subPurpose">What the ciphertext is expected to belong to.</param>
+    /// <returns>The original decrypted plaintext string.</returns>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">
+    /// Thrown if the ciphertext belongs to a different sub-purpose, is corrupted or tampered with, or the keys changed.
+    /// </exception>
+    protected string Decrypt(string ciphertext, string subPurpose)
+    {
+        IDataProtector subProtector = _protector.CreateProtector(subPurpose);
+
+        return subProtector.Unprotect(ciphertext.Trim());
+    }
 }

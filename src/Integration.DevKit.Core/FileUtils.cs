@@ -384,9 +384,18 @@ public static class FileUtils
             if (files.Length != 0)
             {
                 List<Exception> errors = new List<Exception>();
+                string targetDirStr = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
                 foreach (var file in files)
                 {
+                    // Backup check to GetFiles' pattern check: never delete anything that isn't directly in the target folder
+                    string? fileDirStr = Path.GetDirectoryName(Path.GetFullPath(file));
+                    if (string.Equals(fileDirStr, targetDirStr, StringComparison.OrdinalIgnoreCase) == false)
+                    {
+                        errors.Add(new InvalidOperationException($"File '{file}' is outside '{path}' and was not deleted."));
+                        continue;
+                    }
+
                     // These came from the directory listing, so they are real files whether or not they have an extension
                     var fileResult = DeleteFile(file, allowNoFileExtension: true);
                     if (!fileResult.MethodSuccess)

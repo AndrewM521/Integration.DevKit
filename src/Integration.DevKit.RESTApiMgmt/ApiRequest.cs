@@ -88,7 +88,18 @@ public static class ApiRequest
     private static async Task<ApiOperationResult<string>> BuildAndSendAsync(HttpMethod method, HttpClient client, string endpointUrl,
         HttpContent? content, Dictionary<string, string>? headers, IAuthStrategy? authStrategy, IAuthClient? authClient)
     {
-        var finalUri = ResolveUri(client, endpointUrl);
+        Uri finalUri;
+
+        try
+        {
+            finalUri = ResolveUri(client, endpointUrl);
+        }
+        catch (Exception ex)
+        {
+            // Bad endpoints (escapes the BaseUrl, malformed like "http:evil.test/x") come back as a failed result, nothing is sent
+            return new ApiOperationResult<string>()
+                .SetApiFailure(HttpStatusCode.BadRequest, ex, null, "Endpoint URL could not be resolved against the client's BaseAddress");
+        }
 
         using var request = new HttpRequestMessage(method, finalUri) { Content = content };
 
@@ -157,35 +168,68 @@ public static class ApiRequest
     }
 
     /// <summary>
-    /// Resolves the final <see cref="Uri"/> by combining the client's BaseAddress and the provided endpoint, 
+    /// Resolves the final <see cref="Uri"/> by combining the client's BaseAddress and the provided endpoint,
     /// ensuring correct trailing slash handling.
     /// </summary>
     /// <param name="client">The client whose BaseAddress may be used.</param>
     /// <param name="endpointUrl">The target endpoint URL.</param>
     /// <returns>A resolved <see cref="Uri"/>.</returns>
-    private static Uri ResolveUri(HttpClient client, string endpointUrl)
+    /// <exception cref="ArgumentException">
+    /// Thrown when a relative <paramref name="endpointUrl"/> would resolve outside the BaseAddress (another origin,
+    /// or above the base path), or contains a backslash.
+    /// </exception>
+    internal static Uri ResolveUri(HttpClient client, string endpointUrl)
     {
         // If the client has no BaseAddress, just treat the endpoint as the full URL
-        if (client.BaseAddress != null)
+        if (client.BaseAddress == null)
         {
-            Uri baseUri;
-
-            if (client.BaseAddress.OriginalString.EndsWith("/"))
-            {
-                baseUri = client.BaseAddress;
-            }
-            else
-            {
-                baseUri = new Uri(client.BaseAddress.OriginalString + "/");
-            }
-
-            // Ensure endpoint does NOT start with a slash so it's treated as relative to the base
-            var relativeUri = endpointUrl.TrimStart('/');
-
-            return new Uri(baseUri, relativeUri);
+            return new Uri(endpointUrl, UriKind.RelativeOrAbsolute);
         }
-            
-        return new Uri(endpointUrl, UriKind.RelativeOrAbsolute);
+
+        // An explicit absolute http(s) URL is allowed to go anywhere, that's a deliberate choice by the caller.
+        // NOTE: on Windows "\/host/x" parses as an absolute FILE uri, so only http/https count as explicit here.
+        if (Uri.TryCreate(endpointUrl, UriKind.Absolute, out var absoluteUri) == true)
+        {
+            if (absoluteUri.Scheme == Uri.UriSchemeHttp || absoluteUri.Scheme == Uri.UriSchemeHttps)
+            {
+                return absoluteUri;
+            }
+        }
+
+        // Uri treats '\' like '/', so "/\/evil.test/x" would turn into a protocol relative URL to another host
+        if (endpointUrl.Contains('\\'))
+        {
+            throw new ArgumentException($"Endpoint '{endpointUrl}' contains a backslash, which is not allowed in a relative endpoint.", nameof(endpointUrl));
+        }
+
+        Uri baseUri;
+
+        if (client.BaseAddress.OriginalString.EndsWith("/"))
+        {
+            baseUri = client.BaseAddress;
+        }
+        else
+        {
+            baseUri = new Uri(client.BaseAddress.OriginalString + "/");
+        }
+
+        // Ensure endpoint does NOT start with a slash so it's treated as relative to the base
+        var relativeUri = endpointUrl.TrimStart('/');
+
+        Uri resolvedUri = new Uri(baseUri, relativeUri);
+
+        // A relative endpoint has to stay on the base origin and under the base path. Without this,
+        // "/https://evil.test/x" (TrimStart leaves "https://evil.test/x") or "../../admin" escape the BaseUrl
+        // and the client's default headers and auth go along with it.
+        bool isSameOrigin = string.Equals(resolvedUri.GetLeftPart(UriPartial.Authority), baseUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        bool isUnderBasePath = resolvedUri.AbsolutePath.StartsWith(baseUri.AbsolutePath, StringComparison.Ordinal);
+
+        if (isSameOrigin == false || isUnderBasePath == false)
+        {
+            throw new ArgumentException($"Relative endpoint '{endpointUrl}' resolves outside the client's BaseAddress '{baseUri}'. Pass an absolute http(s) URL if another location is intended.", nameof(endpointUrl));
+        }
+
+        return resolvedUri;
     }
 
     /// <summary>

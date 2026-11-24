@@ -2,9 +2,11 @@
 
 Integration.DevKit is a .NET Core SDK made up of small, independently-referenceable modules for the things most integration-style applications use
 
+> **New here?** Start with [Getting Started](GettingStarted.md). It walks you from an empty project to using each module.
+
 Every module follows the same three conventions, which makes the SDK predictable once you've learned one part of it:
 1. **Result objects instead of exceptions for expected failures.** Public methods return `OperationResult<T>` (or `NullOperationResult`, `NullableOperationResult<T>`, `ApiOperationResult<T>`) rather than throwing. See [Core → Result types](Core/ResultTypes.md).
-2. **Register, build, initialize.** Each module has an `Add<Module>(...)` extension method called during `ConfigureServices`, and a static `Service_<Module>.Initialize(IServiceProvider)` call made once after the host is built. A few modules have an ordering dependency on another (documented per-module below); most don't.
+2. **Register, build, initialize.** Each module has an `Add<Module>(...)` extension method called during `ConfigureServices`, and a static `Service_<Module>.Initialize(IServiceProvider)` call made once after the host is built. The order of these calls doesn't matter.
 3. **Named clients/managers where it makes sense.** REST clients, SQL clients, and locks are all looked up by string name/key through a manager rather than constructed directly.
 
 See [CHANGELOG.md](CHANGELOG.md) for SDK-wide release history. Each module has its own documents folder `docs/` with a `README.md` and a `CHANGELOG.md`
@@ -52,9 +54,9 @@ var configuration = new ConfigurationBuilder()
 var builder = Host.CreateDefaultBuilder(args)
     .ConfigureServices((context, services) =>
     {
-        // Modules with an ordering dependency are commented; everything else can be in any order.
+        // Any order. ThreadSafeItems and CredentialMgmt register ThreadLocks themselves.
         services.AddThreadLocks(configuration);
-        services.AddThreadSafeItems(configuration);     // requires AddThreadLocks first
+        services.AddThreadSafeItems(configuration);
         services.AddRESTApiMgmt(configuration);
         services.AddSQLMgmt(configuration);
         services.AddTaskMgmt(configuration);
@@ -64,7 +66,7 @@ var builder = Host.CreateDefaultBuilder(args)
 
 var app = builder.Build();
 
-// Same ordering rules apply to Initialize as to the Add* calls above.
+// One Initialize per module registered above, in any order.
 Service_ThreadLocks.Initialize(app.Services);
 Service_ThreadSafeItems.Initialize(app.Services);
 Service_RESTApiMgmt.Initialize(app.Services);
@@ -114,14 +116,14 @@ See [Core → Result types](Core/ResultTypes.md) for the full set of variants an
 ## Best Practices
 
 - Check `MethodSuccess` before reading `Result` — don't assume a sensible default on failure unless a method's docs say otherwise.
-- Follow the register → build → initialize order for every module, respecting the ordering dependencies noted above and on each module's page.
+- Follow register → build → initialize for every module you use. Every module needs both its `Add*` call and its `Initialize` call.
 - Keep secrets out of `appsettings.json` in plain text — use [Credential Management](CredentialMgmt/README.md) or another secret store.
 - Use the SDK's logger consistently for diagnostics rather than `Console.WriteLine` in production code paths — see [Logging](logging.md) for how to plug in your own `ILogger`-based provider.
 
 ## FAQ
 
 **Can I use only one module?**
-Yes — every module besides Core (and `ThreadSafeItems`/`CredentialMgmt`, which both need `ThreadLocks`) is independent. Reference and register only what you need.
+Yes. Every module besides Core is independent. `ThreadSafeItems` and `CredentialMgmt` use `ThreadLocks` internally, but register it for you. Reference and register only what you need.
 
 **Is this SDK production-ready?**
 It provides reusable abstractions and service wiring, but validate configuration against your own runtime requirements before depending on any single module in production.

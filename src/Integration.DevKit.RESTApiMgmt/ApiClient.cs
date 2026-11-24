@@ -78,7 +78,7 @@ public class ApiClient : IAsyncDisposable
 
     /// <summary>
     /// Re-derives everything this client caches from <see cref="RuntimeSettings"/> (the underlying
-    /// <see cref="HttpClient"/>'s base address, timeout, and default headers, plus the concurrent-request
+    /// <see cref="HttpClient"/>'s base address, timeout, response size limit, and default headers, plus the concurrent-request
     /// rate limiter). Call this after mutating <see cref="RuntimeSettings"/> in place so the change takes effect.
     /// </summary>
     /// <returns>A <see cref="NullOperationResult"/> indicating success or failure.</returns>
@@ -127,6 +127,11 @@ public class ApiClient : IAsyncDisposable
             RuntimeSettings.HttpTimeout_Seconds = _apiManager.RuntimeSettings.Default_HttpTimeout_Seconds;
         }
 
+        if (RuntimeSettings.MaxResponseContentBytes == null)
+        {
+            RuntimeSettings.MaxResponseContentBytes = _apiManager.RuntimeSettings.Default_MaxResponseContentBytes;
+        }
+
         Uri baseAddress = new Uri(RuntimeSettings.BaseUrl);
 
         // 0 means no timeout
@@ -137,17 +142,26 @@ public class ApiClient : IAsyncDisposable
             timeout = TimeSpan.FromSeconds((double)RuntimeSettings.HttpTimeout_Seconds!);
         }
 
+        // Zero or negative means no limit. int.MaxValue is the most HttpClient accepts.
+        long maxResponseBytes = int.MaxValue;
+
+        if (RuntimeSettings.MaxResponseContentBytes > 0 && RuntimeSettings.MaxResponseContentBytes < int.MaxValue)
+        {
+            maxResponseBytes = (long)RuntimeSettings.MaxResponseContentBytes;
+        }
+
         if (!_isSetUp)
         {
             // Called from the constructor: no request has used this client yet, so it can be set up in place
             _httpClient.BaseAddress = baseAddress;
             _httpClient.Timeout = timeout;
+            _httpClient.MaxResponseContentBufferSize = maxResponseBytes;
             ApplySettingsHeaders(_httpClient);
             _isSetUp = true;
         }
-        else if (_httpClient.BaseAddress != baseAddress || _httpClient.Timeout != timeout || !SettingsHeadersMatch())
+        else if (_httpClient.BaseAddress != baseAddress || _httpClient.Timeout != timeout || _httpClient.MaxResponseContentBufferSize != maxResponseBytes || !SettingsHeadersMatch())
         {
-            SwapInNewHttpClient(baseAddress, timeout);
+            SwapInNewHttpClient(baseAddress, timeout, maxResponseBytes);
         }
 
         // Not disposed: in-flight requests still release the limiter they captured.
@@ -160,11 +174,12 @@ public class ApiClient : IAsyncDisposable
     /// Requests may be in flight on the current client: <see cref="HttpClient"/> refuses base address and timeout
     /// changes after its first request, and its default headers are not safe to edit while requests are being sent.
     /// </summary>
-    private void SwapInNewHttpClient(Uri baseAddress, TimeSpan timeout)
+    private void SwapInNewHttpClient(Uri baseAddress, TimeSpan timeout, long maxResponseBytes)
     {
         var newClient = _apiManager.CreateHeaderFreeHttpClient();
         newClient.BaseAddress = baseAddress;
         newClient.Timeout = timeout;
+        newClient.MaxResponseContentBufferSize = maxResponseBytes;
 
         // Keep headers added through AddDefaultHeader. Settings headers are applied fresh from the current
         // settings below, so ones deleted from the settings are dropped.
@@ -425,6 +440,7 @@ public class ApiClient : IAsyncDisposable
     {
         var headerFreeClient = _apiManager.CreateHeaderFreeHttpClient();
         headerFreeClient.Timeout = _httpClient.Timeout;
+        headerFreeClient.MaxResponseContentBufferSize = _httpClient.MaxResponseContentBufferSize; // a token endpoint is a response too
 
         return headerFreeClient;
     }
@@ -456,7 +472,17 @@ public class ApiClient : IAsyncDisposable
                 client.DefaultRequestHeaders.Remove(key);
             }
 
-            client.DefaultRequestHeaders.Add(key, value);
+            try
+            {
+                client.DefaultRequestHeaders.Add(key, value);
+            }
+            catch (FormatException)
+            {
+                // The framework's FormatException quotes the whole header value, and header values are usually
+                // secrets (Authorization, API keys). It ends up in the warning log and the result, so name only the header.
+                // The original is not kept as an inner exception on purpose, its message has the value in it.
+                throw new FormatException($"The value for header '{key}' is not in a valid format. (value not shown, it may be a credential)");
+            }
 
             return result.SetMethodSuccess();
         }

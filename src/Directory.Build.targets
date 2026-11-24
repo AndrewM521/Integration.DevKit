@@ -14,6 +14,17 @@
     <None Include="$(DevKitReadmePath)" Pack="True" PackagePath="\" Link="README.md" />
   </ItemGroup>
 
+  <!--
+    Preview packages. tools\Publish-Packages.ps1 passes the picked projects as
+    DevKitPreviewProjects=A|B (| because ; and , split -p values) plus a suffix.
+    Only listed projects get the suffix, so a preview of RESTApiMgmt still depends on the
+    released Core unless Core was picked too. These flow to referenced projects as global
+    properties, that's what makes the dependency versions line up.
+  -->
+  <PropertyGroup Condition="'$(DevKitPreviewSuffix)' != '' And $([System.String]::Copy('|$(DevKitPreviewProjects)|').Contains('|$(MSBuildProjectName)|'))">
+    <PackageVersion>$(Version)-$(DevKitPreviewSuffix)</PackageVersion>
+  </PropertyGroup>
+
   <Target Name="DevKitCheckReadme" BeforeTargets="Build" Condition="'$(DevKitDocsFolder)' != '' And !Exists('$(DevKitReadmePath)')">
     <Error Text="README not found for $(MSBuildProjectName): $(DevKitReadmePath). Check DevKitDocsFolder." />
   </Target>

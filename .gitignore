@@ -6,6 +6,8 @@
 # Custom project files
 # Scratch output of the sample app, including its secrets and its unencrypted DataProtection key ring
 Junk/
+# Local helper scripts (Publish-Packages.ps1 etc.)
+tools/
 Integration.DevKit.sln.licenseheader
 extensibility.settings.VisualStudio.json
 .vscode

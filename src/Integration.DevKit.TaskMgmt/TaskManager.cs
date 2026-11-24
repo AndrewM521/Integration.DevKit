@@ -72,7 +72,7 @@ public class TaskManager
 
         RuntimeSettings = settings.Value.Clone();
 
-        _logger = loggerFactory?.CreateConditionalLogger(nameof(TaskManager), () => RuntimeSettings.EnableLogging);
+        _logger = loggerFactory?.CreateConditionalLogger<TaskManager>(() => RuntimeSettings.EnableLogging);
         _taskRegistryRuntime = new TaskRegistryRuntime(this, taskRegistry, loggerFactory);
 
         Initialize();
@@ -374,7 +374,16 @@ public class TaskManager
             while (!managedTaskRuntime._lifecycleCTS.Token.IsCancellationRequested)
             {
                 // Wait for this task to be ready to run its next iteration
-                await runtimeSettings.IterationStrategy.WaitForReadyAsync(taskHandle!, managedTaskRuntime._lifecycleCTS.Token, _logger);
+                try
+                {
+                    await runtimeSettings.IterationStrategy.WaitForReadyAsync(taskHandle!, managedTaskRuntime._lifecycleCTS.Token, _logger);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Break instead of throwing, same as the slot wait below. Throwing skipped the WhenAll, so the task
+                    // was marked done (key, slot and runtime released) while parallel iterations were still running.
+                    break;
+                }
 
                 // Check if we should actually start another one
                 if (!ShouldContinueIterating(managedTaskRuntime))
@@ -477,8 +486,32 @@ public class TaskManager
 
             _logger?.LogError(ex, $"Task '{taskKey}' threw an unexpected exception.");
         }
-        finally 
+        finally
         {
+            // Backup for any other exception that skipped the WhenAll above: never release the key, the slot, or the
+            // runtime while iterations are still running on them
+            List<Task> stillRunning = new List<Task>();
+
+            foreach (var iteration in parallelIterations)
+            {
+                if (iteration.IsCompleted == false)
+                {
+                    stillRunning.Add(iteration);
+                }
+            }
+
+            if (stillRunning.Count > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(stillRunning);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug(ex, $"Task '{taskKey}' iteration failed while waiting for it to finish.");
+                }
+            }
+
             managedTaskRuntime.EndDTM = DateTime.UtcNow;
 
             // Remove from the active dictionary

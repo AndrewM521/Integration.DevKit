@@ -72,7 +72,7 @@ Per-client properties (`SQLClientSettings`):
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `ConnectionString` | `""` | SQL Server connection string for this client. Ignored if a secret store is attached (see below), because the store takes priority. |
-| `UseSingleConnection` | `false` | `false`: a new `SqlConnection` is opened and disposed per call. `true`: one persistent connection is reused and serialized behind an internal semaphore — useful for providers with expensive connection setup, but means all calls on that client queue behind each other. |
+| `UseSingleConnection` | `false` | `false`: a new `SqlConnection` is opened and disposed per call. `true`: one persistent connection is reused and serialized behind an internal semaphore — useful for providers with expensive connection setup, but means all calls on that client queue behind each other. Session state (`SESSION_CONTEXT`, `EXECUTE AS`, `SET` options, `#temp` tables) carries over between calls, so don't share such a client across tenants or users. A failed call drops the connection, so an open transaction never reaches the next caller. |
 
 `SQLManager.GetClient(clientName)` caches one `SQLClient` per name (case-insensitive). Names are matched case-insensitively against the configured `Clients`. A name that isn't configured throws `KeyNotFoundException`.
 
@@ -115,6 +115,8 @@ await sqlClient.RunDataReaderAsync("SELECT * FROM Orders", CommandType.Text, asy
 
 `ToCsvContent`/`ToCsvContentAsync` quote cells the RFC 4180 way: a value containing a comma, quote, or line break is wrapped in double quotes and inner quotes are doubled (`a "b"` becomes `"a ""b"""`), so the original value round-trips. Headers are taken per column, so duplicate column names (e.g. from a join) still line up with their data.
 
+By default, text cells and headers that start with `=`, `+`, `-`, `@`, tab or carriage return get a leading `'`, so a spreadsheet shows them as text instead of running them as formulas (quoting alone doesn't stop that). Numbers and dates are left alone, so `-5` stays a number. Pass `neutralizeFormulas: false` when the CSV is read by a program and must round-trip exactly.
+
 ### Store credentials in a secret store
 
 ```csharp
@@ -130,7 +132,7 @@ sqlClient.SetSecretStore(Service_CredentialMgmt.FileSecretStore);
 sqlClient.SetSecretStoreCredentials("Server=...;Database=...;");
 ```
 
-The connection string is read from the store once and reused. `SetSecretStore`, `SetSecretStoreCredentials`, `DeleteCredential` and `DeleteAllCredentials` clear it, so the next query reads the store again.
+The connection string is read from the store once and reused. `SetSecretStore`, `SetSecretStoreCredentials`, `DeleteCredential` and `DeleteAllCredentials` clear it, so the next query reads the store again. This holds even with queries running at the same time, and with `UseSingleConnection = true` the open connection is replaced too, so no query keeps running as the old login.
 
 This is entirely opt-in, and calling `SetSecretStoreCredentials` before `SetSecretStore` throws (since there's nowhere to store the value yet). See [Credential Management](../CredentialMgmt/README.md#wire-into-sqlclient) for details.
 
@@ -186,8 +188,8 @@ public static class SQLUtils
     Task<Dictionary<string, object?>> RowToDictionaryAsync(this DbDataReader reader, CancellationToken cancellationToken = default);
     List<Dictionary<string, object?>> ToListDictionary(this DbDataReader reader);
     Task<List<Dictionary<string, object?>>> ToListDictionaryAsync(this DbDataReader reader, CancellationToken cancellationToken = default);
-    List<string[]> ToCsvContent(this DbDataReader reader, List<string>? columnsToInclude = null);
-    Task<List<string[]>> ToCsvContentAsync(this DbDataReader reader, List<string>? columnsToInclude = null, CancellationToken cancellationToken = default);
+    List<string[]> ToCsvContent(this DbDataReader reader, List<string>? columnsToInclude = null, bool neutralizeFormulas = true);
+    Task<List<string[]>> ToCsvContentAsync(this DbDataReader reader, List<string>? columnsToInclude = null, CancellationToken cancellationToken = default, bool neutralizeFormulas = true);
 }
 ```
 

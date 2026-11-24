@@ -28,6 +28,7 @@ Going forward, record module-specific changes in that module's changelog, and ad
 - Task Management: a parallel task with no iteration limit no longer hangs `StartTask` and fills memory. Credential Management: secret writes are flushed to disk before they replace the old file. REST API: `Initialize()` no longer edits headers on a client that is sending requests. Process Launcher: a failed cancel no longer loses track of a running process. SQL: CSV export uses the invariant culture and ISO 8601 dates. Core: tiny exponent numbers in JSON are no longer read as `0`, and existing folders with a dot in their name (e.g. `v1.2`) count as folders. See each module's changelog.
 
 ### Behavior changes
+- Logging: every module's log category is now its full type name instead of a short hand-written one, for example `ApiManager` became `Integration.DevKit.RESTApiMgmt.ApiManager` and `Managed Task Registry` became `Integration.DevKit.TaskMgmt.TaskRegistryRuntime`. Update any `Logging:LogLevel` filters or log queries that used the old names. A filter on `Integration.DevKit` now covers every module.
 - REST API: unappliable request headers now fail the call (`400`) instead of being dropped, and timeouts return `408` instead of `500`. `ApiEndpoint` encodes spaces as `%20` in paths and query strings (RFC 3986; query strings used `+`) and formats values with the invariant culture.
 - REST API and SQL: `GetClient` throws for an unconfigured client name instead of falling back to defaults, and names are matched case-insensitively.
 - Task Management: `ManagedTaskSnapshot.IterationHistory` is replaced by `GetIterationHistory()`, which returns a safe copy.
@@ -45,7 +46,7 @@ Going forward, record module-specific changes in that module's changelog, and ad
 - Credential Management: relative `SecretsFolder`/`KeysFolder` paths resolve against the app's folder, not the working directory.
 
 ### Changed
-- Core, RESTApiMgmt, SQLMgmt, TaskMgmt and ProcessLauncher bumped to `3.0.0.0`; ThreadLocks, CredentialMgmt and CredentialMgmt.Contracts to `2.1.2.0`; ThreadSafeItems to `2.3.0.0`.
+- Core, RESTApiMgmt, SQLMgmt, TaskMgmt, ProcessLauncher and CredentialMgmt bumped to `3.0.0.0`; ThreadLocks and CredentialMgmt.Contracts to `2.1.2.0`; ThreadSafeItems to `2.3.0.0`.
 - New test projects `tests/Integration.DevKit.ProcessLauncher.Tests` and `tests/Integration.DevKit.ThreadSafeItems.Tests`.
 - Sample `TestApp` writes its scratch files, secrets, keys and logs to a `Junk` folder next to the app (relative paths, resolved against the app's folder) instead of hard-coded folders on one machine; `Junk/` is git-ignored. The unused `RnadomManagement` config section is removed.
 - Sample `TestApp` now reads plain `appsettings.json`; its encrypted sample values were replaced with their plain text.

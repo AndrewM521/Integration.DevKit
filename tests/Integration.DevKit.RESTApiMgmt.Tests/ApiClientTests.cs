@@ -178,6 +178,54 @@ public class ApiClientTests
     }
 
     [Fact]
+    public async Task Response_BiggerThanMaxResponseContentBytes_FailsInsteadOfBeingRead()
+    {
+        // There was no limit, so any response up to ~2 GB was read into memory and then into a string
+        var (client, handler, _) = CreateClient(new ApiClientSettings { BaseUrl = "https://example.com/api/", MaxResponseContentBytes = 100 });
+        handler.Responder = r =>
+        {
+            if (r.RequestUri!.AbsolutePath.EndsWith("big"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new string('x', 1000)) };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("small") };
+        };
+
+        var big = await client.GetAsync("big");
+        var small = await client.GetAsync("small");
+
+        Assert.False(big.MethodSuccess);
+        Assert.Null(big.Result);
+        Assert.True(small.MethodSuccess);
+        Assert.Equal("small", small.Result);
+    }
+
+    [Fact]
+    public void MaxResponseContentBytes_NotSet_UsesTheManagerDefault()
+    {
+        var (client, _, _) = CreateClient();
+
+        Assert.Equal(50 * 1024 * 1024, client.RuntimeSettings.MaxResponseContentBytes);
+    }
+
+    [Theory]
+    [InlineData("Bearer DUMMYSECRET123\n")]
+    [InlineData("dummykey:DUMMYSECRET")]
+    [InlineData("Bearer DUMMYSECRET123, x")]
+    public void AddDefaultHeader_MalformedAuthorization_FailureDoesNotContainTheValue(string value)
+    {
+        // The framework's FormatException quotes the full value, and it was logged as a warning
+        var (client, _, _) = CreateClient();
+
+        var add = client.AddDefaultHeader("Authorization", value);
+
+        Assert.False(add.MethodSuccess);
+        Assert.IsType<FormatException>(add.Exception);
+        Assert.DoesNotContain("DUMMYSECRET", add.Exception.ToString());
+    }
+
+    [Fact]
     public void AddDefaultHeader_ReplacesExistingHeaderRatherThanDuplicating()
     {
         var (client, _, httpClient, _) = CreateClientWithHttpClient();

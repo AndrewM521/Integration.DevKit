@@ -71,7 +71,7 @@ internal sealed class AuthClient : IAuthClient
         catch (Exception ex)
         {
             var failure = new ApiOperationResult<string>()
-                .SetApiFailure(HttpStatusCode.InternalServerError, ex, null, "Unable to create an HTTP client for the auth request");
+                .SetApiFailure(HttpStatusCode.InternalServerError, ex, null, "Unable to resolve the auth endpoint or create an HTTP client for it");
 
             return Task.FromResult(failure);
         }
@@ -80,19 +80,24 @@ internal sealed class AuthClient : IAuthClient
     }
 
     /// <summary>
-    /// Picks the header-free client when <paramref name="endpointUrl"/> is an absolute http(s) URL whose scheme,
-    /// host, and port differ from the main client's <see cref="HttpClient.BaseAddress"/>; otherwise the main client.
+    /// Picks the header-free client when <paramref name="endpointUrl"/> resolves to a scheme, host, and port that
+    /// differ from the main client's <see cref="HttpClient.BaseAddress"/>; otherwise the main client.
     /// </summary>
     private HttpClient SelectClient(string endpointUrl)
     {
-        if (_headerFreeClient != null
-            && _httpClient.BaseAddress != null
-            && Uri.TryCreate(endpointUrl, UriKind.Absolute, out var target)
-            && (target.Scheme == Uri.UriSchemeHttp || target.Scheme == Uri.UriSchemeHttps)
-            && !string.Equals(
-                target.GetLeftPart(UriPartial.Authority),
-                _httpClient.BaseAddress.GetLeftPart(UriPartial.Authority),
-                StringComparison.OrdinalIgnoreCase))
+        if (_headerFreeClient == null || _httpClient.BaseAddress == null)
+        {
+            return _httpClient;
+        }
+
+        // Classify the URI the request will ACTUALLY go to, not the raw string. Checking the raw string let
+        // "/https://other/token" look relative here and then resolve to the other host with our default headers.
+        // ResolveUri throws for relative values that escape the base, which SendAsync turns into a failed result.
+        Uri target = ApiRequest.ResolveUri(_httpClient, endpointUrl);
+
+        bool isSameOrigin = string.Equals(target.GetLeftPart(UriPartial.Authority), _httpClient.BaseAddress.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+
+        if (isSameOrigin == false)
         {
             return _headerFreeClient.Value;
         }

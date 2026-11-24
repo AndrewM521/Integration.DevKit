@@ -186,18 +186,24 @@ public static class SQLUtils
     }
 
     /// <summary>
-    /// Converts the data from a <see cref="DbDataReader"/> into a list of string arrays, 
-    /// formatted and sanitized for CSV output.
+    /// Converts the data from a <see cref="DbDataReader"/> into a list of string arrays,
+    /// RFC 4180 quoted for CSV output, with spreadsheet formulas neutralized by default.
     /// </summary>
     /// <param name="reader">The active database data reader to extract data from.</param>
     /// <param name="columnsToInclude">
-    /// Optional. A list of specific column names to include in the output. 
+    /// Optional. A list of specific column names to include in the output.
     /// If null or empty, all columns from the data reader are exported in their default database order.
+    /// </param>
+    /// <param name="neutralizeFormulas">
+    /// Optional, defaults to <see langword="true"/>. Text cells and headers that start with <c>=</c>, <c>+</c>, <c>-</c>,
+    /// <c>@</c>, tab or carriage return get a leading <c>'</c> so Excel/LibreOffice/Sheets show them as text instead of
+    /// running them as formulas. Numbers and dates are never changed. Pass <see langword="false"/> when the output is
+    /// read by a program (not opened in a spreadsheet) and must round-trip exactly.
     /// </param>
     /// <returns>
     /// A result containing a list of string arrays, where the first element is the header row, followed by the data rows.
     /// </returns>
-    public static List<string[]> ToCsvContent(this DbDataReader reader, List<string>? columnsToInclude = null)
+    public static List<string[]> ToCsvContent(this DbDataReader reader, List<string>? columnsToInclude = null, bool neutralizeFormulas = true)
     {
         var csvContent = new List<string[]>();
 
@@ -206,33 +212,37 @@ public static class SQLUtils
             return csvContent;
         }
 
-        var (targetIndices, headers) = GetCsvColumns(reader, columnsToInclude);
+        var (targetIndices, headers) = GetCsvColumns(reader, columnsToInclude, neutralizeFormulas);
         csvContent.Add(headers);
 
         while (reader.Read())
         {
-            csvContent.Add(GetCsvRow(reader, targetIndices));
+            csvContent.Add(GetCsvRow(reader, targetIndices, neutralizeFormulas));
         }
 
         return csvContent;
     }
 
     /// <summary>
-    /// Asynchronously converts the data from a <see cref="DbDataReader"/> into a list of string arrays, 
-    /// formatted and sanitized for CSV output.
+    /// Asynchronously converts the data from a <see cref="DbDataReader"/> into a list of string arrays,
+    /// RFC 4180 quoted for CSV output, with spreadsheet formulas neutralized by default.
     /// </summary>
     /// <param name="reader">The active database data reader to extract data from.</param>
     /// <param name="columnsToInclude">
-    /// Optional. A list of specific column names to include in the output. 
+    /// Optional. A list of specific column names to include in the output.
     /// If null or empty, all columns from the data reader are exported in their default database order.
     /// </param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
+    /// <param name="neutralizeFormulas">
+    /// Optional, defaults to <see langword="true"/>. See <see cref="ToCsvContent"/>. It's last so existing calls that
+    /// pass a token keep compiling.
+    /// </param>
     /// <returns>
-    /// A task that represents the asynchronous operation. The task result contains a list of string arrays, 
+    /// A task that represents the asynchronous operation. The task result contains a list of string arrays,
     /// where the first element is the header row, followed by the data rows.
     /// </returns>
     /// <exception cref="OperationCanceledException">Thrown when the <paramref name="cancellationToken"/> is canceled.</exception>
-    public static async Task<List<string[]>> ToCsvContentAsync(this DbDataReader reader, List<string>? columnsToInclude = null, CancellationToken cancellationToken = default)
+    public static async Task<List<string[]>> ToCsvContentAsync(this DbDataReader reader, List<string>? columnsToInclude = null, CancellationToken cancellationToken = default, bool neutralizeFormulas = true)
     {
         var csvContent = new List<string[]>();
 
@@ -241,7 +251,7 @@ public static class SQLUtils
             return csvContent;
         }
 
-        var (targetIndices, headers) = GetCsvColumns(reader, columnsToInclude);
+        var (targetIndices, headers) = GetCsvColumns(reader, columnsToInclude, neutralizeFormulas);
         csvContent.Add(headers);
 
         while (await reader.ReadAsync(cancellationToken))
@@ -249,7 +259,7 @@ public static class SQLUtils
             // Throw, never break: a partial export must not look complete
             cancellationToken.ThrowIfCancellationRequested();
 
-            csvContent.Add(GetCsvRow(reader, targetIndices));
+            csvContent.Add(GetCsvRow(reader, targetIndices, neutralizeFormulas));
         }
 
         return csvContent;
@@ -257,7 +267,7 @@ public static class SQLUtils
     /// <summary>
     /// Resolves which reader columns to export and their header names, in output order.
     /// </summary>
-    private static (List<int> TargetIndices, string[] Headers) GetCsvColumns(DbDataReader reader, List<string>? columnsToInclude)
+    private static (List<int> TargetIndices, string[] Headers) GetCsvColumns(DbDataReader reader, List<string>? columnsToInclude, bool neutralizeFormulas)
     {
         List<int> targetIndices = new List<int>();
         List<string> headers = new List<string>();
@@ -276,7 +286,7 @@ public static class SQLUtils
                 if (schemaMap.TryGetValue(colName, out int index))
                 {
                     targetIndices.Add(index);
-                    headers.Add(EscapeCsvValue(colName));
+                    headers.Add(EscapeCsvValue(NeutralizeFormula(colName, neutralizeFormulas)));
                 }
                 else
                 {
@@ -290,7 +300,7 @@ public static class SQLUtils
             for (int i = 0; i < reader.FieldCount; i++)
             {
                 targetIndices.Add(i);
-                headers.Add(EscapeCsvValue(reader.GetName(i)));
+                headers.Add(EscapeCsvValue(NeutralizeFormula(reader.GetName(i), neutralizeFormulas)));
             }
         }
 
@@ -300,7 +310,7 @@ public static class SQLUtils
     /// <summary>
     /// Builds one CSV row from the reader's current record.
     /// </summary>
-    private static string[] GetCsvRow(DbDataReader reader, List<int> targetIndices)
+    private static string[] GetCsvRow(DbDataReader reader, List<int> targetIndices, bool neutralizeFormulas)
     {
         string[] row = new string[targetIndices.Count];
 
@@ -313,11 +323,42 @@ public static class SQLUtils
 
             if (!reader.IsDBNull(dbIndex))
             {
-                row[i] = EscapeCsvValue(FormatCsvValue(reader.GetValue(dbIndex)));
+                object value = reader.GetValue(dbIndex);
+                string valueStr = FormatCsvValue(value);
+
+                // Only text: a negative number like -5 must stay a number
+                if (value is string)
+                {
+                    valueStr = NeutralizeFormula(valueStr, neutralizeFormulas);
+                }
+
+                row[i] = EscapeCsvValue(valueStr);
             }
         }
 
         return row;
+    }
+
+    /// <summary>
+    /// Puts a <c>'</c> in front of text that a spreadsheet would run as a formula (starts with = + - @ tab or CR).
+    /// Quoting alone doesn't stop it, spreadsheets still evaluate <c>"=1+1"</c>. Text from users in an export could
+    /// otherwise pull data out through external references or trigger DDE prompts when someone opens the file.
+    /// </summary>
+    private static string NeutralizeFormula(string value, bool neutralizeFormulas)
+    {
+        if (neutralizeFormulas == false || value.Length == 0)
+        {
+            return value;
+        }
+
+        char first = value[0];
+
+        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r')
+        {
+            return "'" + value;
+        }
+
+        return value;
     }
 
     /// <summary>

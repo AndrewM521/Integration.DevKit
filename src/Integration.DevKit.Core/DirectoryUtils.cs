@@ -101,7 +101,10 @@ public static class DirectoryUtils
     /// </summary>
     /// <param name="path">The relative or absolute path to the directory to search.</param>
     /// <param name="searchOption">Optional search option to include all subdirectories or only the current directory. Defaults to <see cref="SearchOption.TopDirectoryOnly"/>.</param>
-    /// <param name="searchPattern">Optional search string to match against file names (e.g., "*.txt", "data_??.json").</param>
+    /// <param name="searchPattern">
+    /// Optional search string to match against file names (e.g., "*.txt", "data_??.json"). Must be a file name pattern only:
+    /// empty, ".", "..", or anything with '/' or '\' fails, so the search can't leave <paramref name="path"/>.
+    /// </param>
     /// <returns>An <see cref="OperationResult{T}"/> containing a string array of file paths.</returns>
     public static OperationResult<string[]> GetFiles(string path, SearchOption searchOption = SearchOption.TopDirectoryOnly, string searchPattern = "*")
     {
@@ -110,6 +113,28 @@ public static class DirectoryUtils
         try
         {
             RequireDirectoryPath(path);
+
+            // Directory.GetFiles follows "../*" right out of the folder, and treats "" and "." as "*" (match everything).
+            // DeleteFiles uses this listing, so either one meant deleting files the caller never pointed at.
+            bool isPatternAllowed = true;
+
+            if (string.IsNullOrWhiteSpace(searchPattern))
+            {
+                isPatternAllowed = false;
+            }
+            else if (searchPattern == "." || searchPattern == "..")
+            {
+                isPatternAllowed = false;
+            }
+            else if (searchPattern.Contains('/') || searchPattern.Contains('\\'))
+            {
+                isPatternAllowed = false;
+            }
+
+            if (isPatternAllowed == false)
+            {
+                throw new ArgumentException($"Search pattern '{searchPattern}' is not allowed. Use a file name pattern like \"*.log\" or \"*\".", nameof(searchPattern));
+            }
 
             var files = Directory.GetFiles(path, searchPattern, searchOption);
 

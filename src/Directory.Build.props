@@ -8,7 +8,8 @@
     <NoWarn>$(NoWarn);1584</NoWarn>
     <NoWarn>$(NoWarn);1658</NoWarn>
     
-    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+    <!-- packages are made on demand with tools\Publish-Packages.ps1, not on every build -->
+    <GeneratePackageOnBuild>False</GeneratePackageOnBuild>
     <Authors>AndrewM5</Authors>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
