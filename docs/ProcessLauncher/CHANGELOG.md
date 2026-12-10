@@ -4,10 +4,6 @@ This changelog covers only the `Integration.DevKit.ProcessLauncher` package. See
 
 ## [3.0.0.0] - 2026-11-16 (current)
 
-### Security
-- **Breaking:** `ShowWindow = true` no longer launches through the OS shell. The shell looks for a bare `Command` like `cmd.exe` in `WorkingDirectory` first, so a file planted there ran instead of the real program. `ShowWindow` now only controls the window. Use the new `ManagedProcessConfig.UseShellExecute` (default `false`) if you need the shell (opening documents or URLs), and pass a fully qualified `Command` with it.
-- `MaxOutputLines` did not bound memory: a child writing one huge line, or no newline at all, was buffered in full (about 2 bytes per byte of output). Output is now read with a bounded reader and capped by the new `ManagedProcessConfig.MaxOutputChars` (default 4M chars per stream). Lines longer than the cap are cut off, and the rest is read and thrown away so the child never blocks.
-
 ### Removed
 - **Breaking:** `ManagedProcessConfig.EnableProcessLogging` and `ManagedProcessConfig.AutoRestartOnFailure`. Neither ever had any effect.
 
@@ -16,6 +12,8 @@ This changelog covers only the `Integration.DevKit.ProcessLauncher` package. See
 - `ProcessManager` takes an optional `IHostApplicationLifetime` and cancels every running process on `ApplicationStopping`, so child processes no longer outlive the app (a restart used to leave the old process running next to the new one). `ProcessManager` is also `IAsyncDisposable` and cancels its processes on dispose.
 
 ### Fixed
+- **Breaking:** `ShowWindow = true` no longer launches through the OS shell. The shell looks for a bare `Command` like `cmd.exe` in `WorkingDirectory` first, so a file planted there ran instead of the real program. `ShowWindow` now only controls the window. Use the new `ManagedProcessConfig.UseShellExecute` (default `false`) if you need the shell (opening documents or URLs), and pass a fully qualified `Command` with it.
+- `MaxOutputLines` did not bound memory: a child writing one huge line, or no newline at all, was buffered in full (about 2 bytes per byte of output). Output is now read with a bounded reader and capped by the new `ManagedProcessConfig.MaxOutputChars` (default 4M chars per stream). Lines longer than the cap are cut off, and the rest is read and thrown away so the child never blocks.
 - A process that exited before `Start()` returned could stay registered as running forever, so `IsRunning` stayed true and the key could never be started again. Processes are now registered before they start, and the `Exited` handler only removes that exact process.
 - Two concurrent `StartProcess` calls with the same key could both pass the "already running" check. Registration is now a single atomic `TryAdd`.
 - Captured output grew without limit, and lines were appended from background threads while `GetOutput()`/`GetError()` could be reading the same `StringBuilder`, which isn't thread-safe. Output is now capped and every access is locked.

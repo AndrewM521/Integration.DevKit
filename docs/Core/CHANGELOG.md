@@ -4,9 +4,6 @@ This changelog covers only the `Integration.DevKit.Core` package. See the [root 
 
 ## [3.0.0.0] - 2026-11-16 (current)
 
-### Security
-- **Breaking:** `DirectoryUtils.GetFiles` (and so `FileUtils.DeleteFiles`) rejects a search pattern that is empty, `"."`, `".."`, or contains `/` or `\`. `"../*"` used to list (and delete) files in the parent folder, and `""` or `"."` matched every file. `DeleteFiles` also double-checks that each file is directly inside the target folder before deleting it.
-
 ### Removed
 - **Breaking:** `OnDemand_Registry` and the public `OnDemand_Lifetime` class. The host now owns its service collection, and its lifetime is resolved through `IHostApplicationLifetime`.
 - **Breaking:** configuration protection is gone: `IConfigProtector`, `AesConfigProtector`, `Base64ConfigProtector`, `ConfigProtectorContract`, `EncryptionOptions`, `JsonEncryptor`, `JsonDecryptor`, `DecryptionConfigSource`/`DecryptionConfigProvider`, and the `EncryptJsonOnBuild`/`DecryptJsonOnBuild` extensions. Use a secret store such as [Credential Management](../CredentialMgmt/README.md) for credentials instead. Values already encrypted with an `ENCv1|...` prefix must be decrypted back to plain values (or moved to a secret store) before upgrading, or they will be read as literal strings.
@@ -17,24 +14,24 @@ This changelog covers only the `Integration.DevKit.Core` package. See the [root 
 - `LoggerFactoryExtensions.CreateConditionalLogger<T>(isEnabled)`: names the log category after the full type name, like `ILogger<T>`. The `string` overload is unchanged.
 
 ### Fixed
+- `OnDemandHost` could not be restarted: `Stop` permanently canceled its static lifetime, so a second `Start` handed every service an already-canceled `ApplicationStopping`. It also never disposed the old service provider (leaking SQL connections and HTTP clients), added another `ProcessExit` handler on every start, and never signaled `ApplicationStarted`. All four are fixed.
+- `IHostApplicationLifetime.StopApplication()` on an `OnDemandHost` only cancelled `ApplicationStopping`: hosted services were never stopped, `ApplicationStopped` never fired and `IsRunning` stayed `true`. It now stops the host, like the generic host.
 - `FileUtils.WriteToFile`/`WriteToFileAsync` with empty content and `append: false` now truncates the file. Previously it returned success and left the old content in place. Appending empty content is still a no-op.
 - `FileUtils.WriteToFile` no longer appends a hard-coded `\` to the parent directory (on Linux this created a folder literally named `\`). Both sync and async writes now handle a bare file name with no directory.
-- `OnDemandHost` could not be restarted: `Stop` permanently canceled its static lifetime, so a second `Start` handed every service an already-canceled `ApplicationStopping`. It also never disposed the old service provider (leaking SQL connections and HTTP clients), added another `ProcessExit` handler on every start, and never signaled `ApplicationStarted`. All four are fixed.
-- `JsonUtils.GetList<T>`/`ParseAndFilterJson<T>` failed for nullable item types such as `List<int?>`; they now convert to the underlying type. With no keys and a primitive root (e.g. `42`), `ParseAndFilterJson` threw a `NullReferenceException`; it now wraps the value under `"value"`.
-- `JsonUtils` and `DictionaryUtils` conversions used the machine's culture, so on e.g. a German-locale server `"1.5"` was read as `15`. They now use the invariant culture.
 - `FileUtils.MoveFile`/`CopyFile` decided whether the destination was a folder only from its name, so moving into an existing folder like `v1.2` renamed the file to `v1.2` instead. An existing folder now always counts as a folder.
 - `FileUtils.CopyFile`, `MoveFile` and `DeleteFiles` ignored `allowNoFileExtension`, so files like `LICENSE` couldn't be copied or moved, and `DeleteFiles(dir, "*")` failed on them. `DeleteFiles` also created the folder when it didn't exist; it now just returns success.
 - `FileUtils.WriteBytesToFile`/`WriteBytesToFileAsync` had the same bugs fixed for text writes: empty content without `append` left the old file in place, and a bare file name with no folder failed. The 100 MB chunk loop is replaced by a single write.
-- `JsonUtils.ParseAndFilterJson<T>` for a missing path and a reference type `T` (e.g. `string`) failed with a confusing "Result cannot be null" error. It now fails with a `KeyNotFoundException` naming the path.
-- JSON key normalization (renaming `a.b` keys to `a_b`) overwrote an existing `a_b` key in the same object, losing its value. The dotted key is now kept unrenamed instead.
 - `FileUtils.WriteToFile`/`WriteToFileAsync` with an empty `string[]` returned without touching the file, so the old content stayed. It now clears the file, like the `string` overloads; with `append` it still does nothing.
 - `FileUtils.MoveFile` with `allowNoFileExtension: true` read a new destination name without an extension (e.g. `LICENSE`) as a folder, so the move failed with `DirectoryNotFoundException`. A destination that doesn't exist and doesn't end in a path separator is now the new file name. Existing folders still count as folders.
-- `IHostApplicationLifetime.StopApplication()` on an `OnDemandHost` only cancelled `ApplicationStopping`: hosted services were never stopped, `ApplicationStopped` never fired and `IsRunning` stayed `true`. It now stops the host, like the generic host.
-- `DictionaryUtils.GetList<int>` (and `GetValue<List<int>>`) threw `ArgumentNullException` when the list held a null, although it promises never to throw. It now returns the default, like any other failed conversion.
-- `JsonUtils` paths that pick a property out of every array item (e.g. `data.items.name`) left a parsed document undisposed.
+- **Breaking:** `DirectoryUtils.GetFiles` (and so `FileUtils.DeleteFiles`) rejects a search pattern that is empty, `"."`, `".."`, or contains `/` or `\`. `"../*"` used to list (and delete) files in the parent folder, and `""` or `"."` matched every file. `DeleteFiles` also double-checks that each file is directly inside the target folder before deleting it.
 - `DirectoryUtils.CreateDirectory`, `DeleteDirectory`, `GetFiles` and `FileUtils.DeleteFiles` rejected an existing folder whose name has a dot (e.g. `v1.2`) with "Path must be a Directory". An existing folder now always counts as a folder, like the copy and move destinations.
+- `JsonUtils.ParseAndFilterJson<T>` for a missing path and a reference type `T` (e.g. `string`) failed with a confusing "Result cannot be null" error. It now fails with a `KeyNotFoundException` naming the path. JSON key normalization (renaming `a.b` keys to `a_b`) overwrote an existing `a_b` key in the same object, losing its value. The dotted key is now kept unrenamed instead.
+- `JsonUtils` paths that pick a property out of every array item (e.g. `data.items.name`) left a parsed document undisposed.
 - `JsonUtils.GetDictionary` on a path that points to an array ignored `removeNulls` for the wrapped items: null items and nulls inside nested lists were kept. They are now removed like everywhere else.
 - `JsonUtils` read very small numbers as `0`: `TryGetDecimal` accepts `1.23e-30` by rounding it to zero. A `decimal` that hits its 28-digit scale limit (where that rounding happens) now becomes `double`, which keeps the value; every other non-integer still becomes `decimal`.
+- `JsonUtils.GetList<T>`/`ParseAndFilterJson<T>` failed for nullable item types such as `List<int?>`; they now convert to the underlying type. With no keys and a primitive root (e.g. `42`), `ParseAndFilterJson` threw a `NullReferenceException`; it now wraps the value under `"value"`.
+- `JsonUtils` and `DictionaryUtils` conversions used the machine's culture, so on e.g. a German-locale server `"1.5"` was read as `15`. They now use the invariant culture.
+- `DictionaryUtils.GetList<int>` (and `GetValue<List<int>>`) threw `ArgumentNullException` when the list held a null, although it promises never to throw. It now returns the default, like any other failed conversion.
 
 ### Changed
 - **Breaking:** `OnDemandHost` is now an instance class (`new OnDemandHost()`, `IAsyncDisposable`) instead of a static class. Each instance has its own service collection and lifetime and can be stopped and started again. Replace `OnDemandHost.ConfigureServices(...)`/`OnDemandHost.StartAsync(...)`/`OnDemandHost.Services` with calls on a host instance you keep for the app's lifetime. See [On-demand hosting](OnDemandHosting.md).
