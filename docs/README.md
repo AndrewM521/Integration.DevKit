@@ -120,6 +120,43 @@ See [Core → Result types](Core/ResultTypes.md) for the full set of variants an
 - Keep secrets out of `appsettings.json` in plain text — use [Credential Management](CredentialMgmt/README.md) or another secret store.
 - Use the SDK's logger consistently for diagnostics rather than `Console.WriteLine` in production code paths — see [Logging](logging.md) for how to plug in your own `ILogger`-based provider.
 
+## Using with Claude Code
+
+This repo includes a [Claude Code](https://code.claude.com) plugin that teaches Claude how to use Integration.DevKit: the result-object pattern, register → build → initialize, named clients, and the documentation for every module. With it installed, Claude checks which DevKit packages your project references and follows the conventions on this page instead of guessing at the API.
+
+Install it once per machine, inside Claude Code:
+
+```
+/plugin marketplace add AndrewM521/Integration.DevKit
+/plugin install integration-devkit@integration-devkit
+```
+
+The plugin only loads its full content when you're working with DevKit code, so it adds almost nothing to other projects.
+
+To offer it to everyone who works on your project, add this to the project's `.claude/settings.json` and commit it. Claude Code then offers to install the plugin when someone opens the project:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "integration-devkit": {
+      "source": { "source": "github", "repo": "AndrewM521/Integration.DevKit" }
+    }
+  },
+  "enabledPlugins": {
+    "integration-devkit@integration-devkit": true
+  }
+}
+```
+
+To get the latest version later:
+
+```
+/plugin marketplace update integration-devkit
+/plugin update integration-devkit@integration-devkit
+```
+
+The plugin's documentation is copied from this `docs/` folder and describes the latest release. If your project uses an older package version, Claude follows the API your project actually compiles against.
+
 ## FAQ
 
 **Can I use only one module?**

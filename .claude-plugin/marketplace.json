@@ -1,0 +1,14 @@
+{
+  "name": "integration-devkit",
+  "description": "Claude Code plugin for projects that use the Integration.DevKit NuGet packages",
+  "owner": {
+    "name": "AndrewM521"
+  },
+  "plugins": [
+    {
+      "name": "integration-devkit",
+      "description": "Teaches Claude the Integration.DevKit API: result objects, register/initialize, named clients and each module's docs",
+      "source": "./claude/integration-devkit"
+    }
+  ]
+}
