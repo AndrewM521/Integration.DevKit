@@ -157,6 +157,25 @@ To get the latest version later:
 
 The plugin's documentation is copied from this `docs/` folder and describes the latest release. If your project uses an older package version, Claude follows the API your project actually compiles against.
 
+### Try upcoming changes (beta)
+
+The `DEV` branch carries the plugin for the next release. To try it before it ships, add the marketplace from that branch instead:
+
+```
+/plugin marketplace add AndrewM521/Integration.DevKit#DEV
+/plugin install integration-devkit@integration-devkit
+```
+
+The beta can describe features that aren't in the published NuGet packages yet, and it can change at any time. When your project uses the released packages, Claude follows the API your project actually compiles against.
+
+Use one channel at a time. Both channels use the same marketplace name, so to switch, remove the marketplace and add it again with or without `#DEV`:
+
+```
+/plugin marketplace remove integration-devkit
+/plugin marketplace add AndrewM521/Integration.DevKit
+/plugin install integration-devkit@integration-devkit
+```
+
 ## FAQ
 
 **Can I use only one module?**

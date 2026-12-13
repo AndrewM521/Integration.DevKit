@@ -1,6 +1,5 @@
 {
   "name": "integration-devkit",
-  "version": "1.0.0",
   "description": "Teaches Claude how to use the Integration.DevKit .NET SDK correctly, with each module's documentation included.",
   "author": {
     "name": "AndrewM521"
